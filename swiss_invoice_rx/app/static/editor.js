@@ -83,7 +83,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   function showStock(tr) {
     const item = items.find(a => String(a.id) === byName(tr, 'item_id').value);
     const hint = tr.querySelector('.stock-hint');
-    hint.textContent = item && item.track_stock ? `Lager: ${item.stock} ${item.kind === 'service' ? '' : 'Stk.'}` : '';
+    hint.textContent = item && item.track_stock ? `Lager: ${item.stock} ${item.unit || (item.kind === 'service' ? '' : 'Stk.')}` : '';
   }
   function currentCustomer() {
     if (!newCustomer.hidden && newCustomerName.value.trim()) return newCustomerName.value.trim();
@@ -229,7 +229,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     select.value=taxEnabled ? String(item.tax_rate) : '0';
     byName(tr,'tax_mode').value=taxEnabled ? (item.tax_mode||'taxable') : 'taxable';
     byName(tr,'qty').value=kind==='credit'?'-1':'1';
-    chooseUnit(byName(tr,'unit'),item.kind==='service'?'Std.':'Stk.');
+    chooseUnit(byName(tr,'unit'),item.unit || (item.kind==='service'?'Std.':'Stk.'));
     markChanged();recalc();
   }
   function isBlankRow(row) {

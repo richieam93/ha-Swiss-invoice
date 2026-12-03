@@ -144,6 +144,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     if (path.startsWith('/recurring')) return 'recurring';
     if (path.startsWith('/customers')) return 'customers';
     if (path.startsWith('/items') || path.startsWith('/stock')) return 'items';
+    if (path.startsWith('/inventory')) return 'inventory';
     if (path.startsWith('/receivables')) return 'receivables';
     if (path.startsWith('/bank')) return 'bank';
     if (path.startsWith('/archive')) return 'archive';
@@ -190,6 +191,24 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
         state[group.dataset.navGroup] = group.open;
         localStorage.setItem(storageKey, JSON.stringify(state));
       } catch (_) { /* private Browsermodi koennen lokale Einstellungen blockieren */ }
+    });
+  });
+})();
+
+(() => {
+  const editor = document.querySelector('#inventory-edit-form');
+  if (!editor) return;
+  let dirty = false;
+  editor.addEventListener('input', () => { dirty = true; });
+  editor.addEventListener('submit', () => { dirty = false; });
+  window.addEventListener('beforeunload', e => {
+    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+  document.querySelectorAll('a[href], form:not(#inventory-edit-form)').forEach(el => {
+    const event = el.tagName === 'FORM' ? 'submit' : 'click';
+    el.addEventListener(event, e => {
+      if (dirty && !window.confirm('Ungespeicherte Inventuränderungen. Ohne Speichern fortfahren?')) e.preventDefault();
+      else if (dirty) dirty = false;
     });
   });
 })();

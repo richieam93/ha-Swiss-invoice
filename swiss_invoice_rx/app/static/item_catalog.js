@@ -1,0 +1,1 @@
+(() => { const list=document.getElementById('supplier-links'), button=document.getElementById('add-supplier-link'); if(!list||!button)return; button.addEventListener('click',()=>{if(list.children.length>=200)return;const row=list.lastElementChild.cloneNode(true);row.querySelectorAll('input,select').forEach(el=>el.value='');list.appendChild(row);}); })();

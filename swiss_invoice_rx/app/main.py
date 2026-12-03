@@ -33,6 +33,8 @@ from .billing import (dec, cents, money, num, percent, hash_password, check_pass
 from .billing import summarize
 from .pdf import make_pdf, make_reminder_pdf, make_qr_test_pdf
 from .imports import read_csv, safe_csv, CUSTOMER_FIELDS, ITEM_FIELDS
+from . import winoffice, catalog, inventory
+import time
 from .qr import normalize_iban, valid_iban, build_payload, qrr_reference, scor_reference
 from .customer_statement import create_customer_statement
 from .diagnostics import company_checks, invoice_checks
@@ -253,7 +255,7 @@ def create_app(data_dir=None):
             raise ValueError('Kundenname fehlt')
         fields = ('name','contact','email','phone','street','building','zip','city','country','group_name','notes')
         values = [str(data.get(f,'CH' if f=='country' else '')).strip()[:500] for f in fields]
-        number = 'K' + str((one(con, "SELECT COALESCE(MAX(CAST(SUBSTR(number,2) AS INTEGER)),0)+1 AS n FROM customers WHERE company_id=?", (cid,))['n'])).zfill(5)
+        number = 'K' + str((one(con, "SELECT COALESCE(MAX(CAST(SUBSTR(number,2) AS INTEGER)),0)+1 AS n FROM customers WHERE company_id=? AND upper(substr(number,1,1))='K' AND substr(number,2) NOT GLOB '*[^0-9]*'", (cid,))['n'])).zfill(5)
         con.execute('''INSERT INTO customers(company_id,number,name,contact,email,phone,street,building,zip,city,country,group_name,notes,payment_days)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (cid,number,*values,payment_days(data)))
         return con.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -1030,6 +1032,89 @@ def create_app(data_dir=None):
         return Response(stream.getvalue().encode('utf-8'), media_type='text/csv; charset=utf-8',
                         headers={'Content-Disposition':f'attachment; filename="vorlage-{kind}.csv"'})
 
+    # The preview holds only the selected CSV rows, locally and briefly. The
+    # random token is bound to user, company and signed browser session.
+    pending_dir=root/'migration_pending'
+    pending_dir.mkdir(mode=0o700,exist_ok=True)
+
+    def clear_win_preview(request):
+        old=request.session.pop('win_preview',None)
+        if old and re.fullmatch(r'[0-9a-f]{32}',old.get('token','')):
+            (pending_dir/(old['token']+'.json')).unlink(missing_ok=True)
+
+    @app.get('/import/winoffice')
+    async def win_import_page(request:Request):
+        current(request,'admin')
+        return view(request,'import_winoffice.html',tax_groups=winoffice.TAX_GROUPS)
+
+    @app.post('/import/winoffice/preview')
+    async def win_import_preview(request:Request):
+        user,co=current(request,'admin')
+        data=await form(request)
+        try:
+            clear_win_preview(request)
+            for file in pending_dir.glob('*.json'):
+                if time.time()-file.stat().st_mtime>1800: file.unlink(missing_ok=True)
+            if str(data.get('company_id'))!=str(co['id']): raise ValueError('Geschaeft gewechselt. Bitte Seite neu laden.')
+            upload=data.get('file')
+            if not isinstance(upload,UploadFile): raise ValueError('Bitte Migrations-ZIP auswaehlen.')
+            bundle=winoffice.read_bundle(await upload.read(winoffice.MAX_ZIP+1),data.get('customers')=='1',data.get('items')=='1')
+            options={k:str(data.get(k,'')) for k in ('missing_days','price_basis','tax_exempt','tax_historical','tax_unknown')}
+            with transaction(db_path) as con:
+                plan,stats=winoffice.prepare(con,co,bundle,options)
+            token=uuid.uuid4().hex
+            path=pending_dir/(token+'.json')
+            fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            with os.fdopen(fd,'w',encoding='utf8') as f:
+                json.dump({'bundle':bundle,'options':options,'plan':plan},f,ensure_ascii=False)
+            request.session['win_preview']={'token':token,'cid':co['id'],'uid':user['id'],'expires':int(time.time())+1800}
+            return view(request,'import_winoffice.html',tax_groups=winoffice.TAX_GROUPS,plan=plan,stats=stats,token=token,options=options)
+        except (ValueError,UnicodeError,csv.Error,OSError) as exc:
+            notify(request,str(exc),'error')
+            return redirect('/import/winoffice')
+        finally:
+            await data.close()
+
+    @app.post('/import/winoffice/apply')
+    async def win_import_apply(request:Request):
+        user,co=current(request,'admin')
+        data=await form(request)
+        try:
+            meta=request.session.get('win_preview') or {}
+            token=str(data.get('token',''))
+            if (not re.fullmatch(r'[0-9a-f]{32}',token) or token!=meta.get('token') or meta.get('cid')!=co['id']
+                    or meta.get('uid')!=user['id'] or meta.get('expires',0)<time.time()):
+                raise ValueError('Vorschau abgelaufen oder Geschaeft gewechselt. Bitte neu laden.')
+            if data.get('confirm')!='1': raise ValueError('Bitte Import ausdruecklich bestaetigen.')
+            path=pending_dir/(token+'.json')
+            saved=json.loads(path.read_text(encoding='utf8'))
+            with transaction(db_path,True) as con:
+                # Recheck against current records and tax configuration under write lock.
+                current_co=one(con,'SELECT * FROM companies WHERE id=?',(co['id'],))
+                plan,stats=winoffice.prepare(con,current_co,saved['bundle'],saved['options'])
+                if plan!=saved['plan']: raise ValueError('Daten seit Vorschau geaendert. Bitte neue Vorschau erstellen.')
+                created=sum(v['new'] for v in stats['counts'].values()); skipped=sum(v['skip'] for v in stats['counts'].values())
+                enriched=sum(v['enrich'] for v in stats['counts'].values())
+                if created or enriched:
+                    # Separate read connection sees the last committed state; the
+                    # immediate write lock prevents intervening database writes.
+                    backup=root/'backups'/('vor-winoffice-'+uuid.uuid4().hex+'.sqlite3')
+                    fd=os.open(backup,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600); os.close(fd)
+                    src=db_connect(db_path); dst=sqlite3.connect(backup)
+                    try: src.backup(dst)
+                    finally: src.close(); dst.close()
+                    winoffice.apply(con,co['id'],plan)
+                    audit(con,co['id'],user['id'],'WinOffice importiert',f'{created} neu, {enriched} Stammdaten ergaenzt, {skipped} uebersprungen; Sicherung {backup.name}')
+            clear_win_preview(request)
+            notify(request,f'WinOffice-Import: {created} neu, {skipped} vorhandene Nummern unveraendert, {enriched} alte Artikelstammdaten ergaenzt. '+('SQLite-Sicherung erstellt.' if created or enriched else 'Keine Aenderung.'))
+            return redirect('/import/winoffice')
+        except (ValueError,sqlite3.Error,OSError,ArithmeticError) as exc:
+            clear_win_preview(request)
+            notify(request,str(exc),'error')
+            return redirect('/import/winoffice')
+        finally:
+            await data.close()
+
     @app.get('/import/{kind}')
     async def import_page(request:Request, kind:str):
         current(request,'editor')
@@ -1236,42 +1321,45 @@ def create_app(data_dir=None):
             audit(con,co['id'],user['id'],'Kunde archiviert',str(rid))
         return redirect('/customers')
 
-    def filtered_items(con, cid, q='', low=False, kind='', category='', archived=False, sort='name'):
+    def filtered_items(con, cid, q='', low=False, kind='', category='', archived=False, sort='name', lagerort=''):
         if kind not in ('','product','service') or sort not in ('name','newest','price','stock'):
             raise HTTPException(400, 'Ungueltiger Artikel-Filter')
-        clauses=['company_id=?','active=?',"(name LIKE ? ESCAPE '!' OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!')"]
-        args=[cid,0 if archived else 1,*([list_query(q)]*3)]
+        clauses=['company_id=?','active=?',"(name LIKE ? ESCAPE '!' OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!' OR lagerort LIKE ? ESCAPE '!' OR barcode LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM item_suppliers l JOIN suppliers s ON s.id=l.supplier_id AND s.company_id=l.company_id WHERE l.company_id=items.company_id AND l.item_id=items.id AND (s.name LIKE ? ESCAPE '!' OR l.supplier_sku LIKE ? ESCAPE '!')))" ]
+        args=[cid,0 if archived else 1,*([list_query(q)]*7)]
         if low:
             clauses.append('track_stock=1 AND CAST(stock AS REAL)<=CAST(reorder_point AS REAL)')
         if kind:
             clauses.append('kind=?');args.append(kind)
         if category:
             clauses.append('category=?');args.append(category[:120])
+        if lagerort:
+            clauses.append('lagerort=?');args.append(lagerort[:120])
         order={'name':'name COLLATE NOCASE,id','newest':'id DESC','price':'CAST(price AS REAL) DESC,id',
                'stock':'CAST(stock AS REAL) ASC,id'}[sort]
         return ' WHERE '+' AND '.join(clauses),args,order
 
     @app.get('/items')
-    async def items(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name',page:int=1):
+    async def items(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name',page:int=1,lagerort:str=''):
         user,co=current(request)
         with transaction(db_path) as con:
-            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort)
+            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort,lagerort)
             count=one(con,'SELECT COUNT(*) AS n FROM items'+where,args)['n']
             page,pages=checked_page(page,count)
             rows=[dict(x) for x in allrows(con,'SELECT * FROM items'+where+' ORDER BY '+order+' LIMIT 50 OFFSET ?',(*args,(page-1)*50))]
             categories=[r['category'] for r in allrows(con,"SELECT DISTINCT category FROM items WHERE company_id=? AND active=1 AND category!='' ORDER BY category",(co['id'],))]
-        query=urlencode({'q':q,'low':int(low==1),'kind':kind,'category':category,
+            locations=catalog.choices(con,co['id'])['lagerort']
+        query=urlencode({'q':q,'low':int(low==1),'kind':kind,'category':category,'lagerort':lagerort,
                          'archived':int(archived==1),'sort':sort})
         return view(request,'items.html',items=rows,q=q,low=(low==1),kind=kind,category=category,
-                    categories=categories,archived=(archived==1),sort=sort,count=count,page=page,pages=pages,filter_query=query)
+                    categories=categories,archived=(archived==1),sort=sort,count=count,page=page,pages=pages,filter_query=query,locations=locations,lagerort=lagerort)
 
     @app.get('/items/list.csv')
-    async def items_filtered_csv(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name'):
+    async def items_filtered_csv(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name',lagerort:str=''):
         user,co=current(request)
         with transaction(db_path) as con:
-            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort)
-            rows=allrows(con,'SELECT sku,name,kind,category,cost,price,tax_rate,stock,track_stock,reorder_point FROM items'+where+' ORDER BY '+order,args)
-        headers=['Artikelnummer','Name','Typ','Kategorie','Einkauf','Verkauf','MWST','Lagerbestand','Lager aktiv','Mindestbestand']
+            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort,lagerort)
+            rows=allrows(con,'SELECT sku,name,kind,category,cost,price,tax_rate,stock,track_stock,reorder_point,unit,lagerort,product_group,barcode,manufacturer FROM items'+where+' ORDER BY '+order,args)
+        headers=['Artikelnummer','Name','Typ','Kategorie','Einkauf','Verkauf','MWST','Lagerbestand','Lager aktiv','Mindestbestand','Einheit','Lagerort','Produktgruppe','Barcode','Hersteller']
         return csv_download('artikel-auswahl.csv',headers,[[r[k] for k in r.keys()] for r in rows],numeric=tuple(range(4,10)))
 
     @app.post('/items/{rid}/restore')
@@ -1289,22 +1377,58 @@ def create_app(data_dir=None):
     async def stock_low_csv(request:Request):
         user,co=current(request)
         with transaction(db_path) as con:
-            rows=allrows(con,"""SELECT sku,name,category,stock,reorder_point,cost,price FROM items
-                WHERE company_id=? AND active=1 AND track_stock=1
+            rows=allrows(con,"""SELECT sku,name,category,stock,reorder_point,cost,price,unit,lagerort,
+                (SELECT s.name FROM item_suppliers l JOIN suppliers s ON s.id=l.supplier_id AND s.company_id=l.company_id WHERE l.company_id=items.company_id AND l.item_id=items.id ORDER BY l.is_primary DESC,s.id LIMIT 1) AS supplier,
+                (SELECT l.supplier_sku FROM item_suppliers l WHERE l.company_id=items.company_id AND l.item_id=items.id ORDER BY l.is_primary DESC,l.supplier_id LIMIT 1) AS supplier_sku
+                FROM items WHERE company_id=? AND active=1 AND track_stock=1
                 AND CAST(stock AS REAL)<=CAST(reorder_point AS REAL) ORDER BY name""",(co['id'],))
         stream=io.StringIO()
         stream.write('\ufeff')
         writer=csv.writer(stream,delimiter=';')
-        writer.writerow(['Artikelnummer','Artikel','Kategorie','Lagerbestand','Mindestbestand','Einkaufspreis','Verkaufspreis'])
+        writer.writerow(['Artikelnummer','Artikel','Kategorie','Lagerbestand','Mindestbestand','Einkaufspreis','Verkaufspreis','Einheit','Lagerort','Lieferant','Lieferanten-Artikelnr.'])
         for it in rows:
             writer.writerow([safe_csv(v) for v in it])
         return Response(stream.getvalue().encode('utf-8'),media_type='text/csv; charset=utf-8',
                         headers={'Content-Disposition':f'attachment; filename="nachbestellliste-{co["id"]}.csv"'})
 
+    @app.get('/item-catalog')
+    async def item_catalog(request:Request):
+        user,co=current(request)
+        with transaction(db_path) as con:
+            suppliers=catalog.supplier_rows(con,co['id']); options=catalog.choices(con,co['id'])
+        return view(request,'item_catalog.html',suppliers=suppliers,options=options)
+
+    @app.post('/item-catalog/value')
+    async def catalog_value(request:Request):
+        user,co=current(request,'editor'); data=await form(request)
+        kind=str(data.get('kind','')); name=str(data.get('name','')).strip()
+        if kind not in ('unit','lagerort') or not name or len(name)>(20 if kind=='unit' else 120): raise HTTPException(400,'Ungueltiger Stammdateneintrag')
+        with transaction(db_path,True) as con: catalog.remember(con,co['id'],kind,name)
+        return redirect('/item-catalog')
+
+    @app.post('/item-catalog/supplier')
+    async def supplier_save(request:Request):
+        user,co=current(request,'editor'); data=await form(request)
+        try:
+            sid=int(data.get('id') or 0)
+            fields=('number','name','contact','email','phone','street','building','zip','city','country')
+            vals=[str(data.get(k,'')).strip()[:200] for k in fields]
+            if not vals[0] or not vals[1]: raise ValueError('Lieferantennummer und Name erforderlich')
+            with transaction(db_path,True) as con:
+                if sid:
+                    if not one(con,'SELECT id FROM suppliers WHERE company_id=? AND id=?',(co['id'],sid)): raise HTTPException(404)
+                    con.execute('UPDATE suppliers SET '+','.join(k+'=?' for k in fields)+' WHERE company_id=? AND id=?',(*vals,co['id'],sid))
+                else: con.execute('INSERT INTO suppliers(company_id,'+','.join(fields)+') VALUES(?,'+','.join('?' for _ in fields)+')',(co['id'],*vals))
+                audit(con,co['id'],user['id'],'Lieferant gespeichert',vals[0])
+            notify(request,'Lieferant gespeichert')
+        except (ValueError,sqlite3.IntegrityError) as exc: notify(request,str(exc),'error')
+        return redirect('/item-catalog')
+
     @app.get('/items/new')
     async def item_new(request:Request):
-        current(request,'editor')
-        return view(request,'item_form.html',item={},editing=False)
+        user,co=current(request,'editor')
+        with transaction(db_path) as con: options=catalog.choices(con,co['id']); suppliers=catalog.supplier_rows(con,co['id'])
+        return view(request,'item_form.html',item={},editing=False,options=options,suppliers=suppliers,links=[])
 
     @app.get('/items/{rid}/stock')
     async def stock_history(request:Request, rid:int):
@@ -1338,8 +1462,8 @@ def create_app(data_dir=None):
                 previous=dec(item['stock'])
                 changed=(quantity-previous if action=='set' else quantity)
                 new=previous+changed
-                if new<0 or new>1000000 or not changed:
-                    raise ValueError('Resultierender Bestand muss zwischen 0 und 1 Mio. liegen und sich aendern')
+                if new<min(previous,Decimal(0)) or new>1000000 or not changed:
+                    raise ValueError('Bestand muss sich aendern, darf 1 Mio. nicht uebersteigen und ein Fehlbestand darf nicht groesser werden')
                 con.execute('UPDATE items SET stock=? WHERE id=? AND company_id=?',
                             (str(new),rid,co['id']))
                 con.execute('INSERT INTO stock_movements(company_id,item_id,quantity,note) VALUES(?,?,?,?)',
@@ -1355,7 +1479,8 @@ def create_app(data_dir=None):
         user,co=current(request,'editor')
         with transaction(db_path) as con:
             it=fetch(con,'items',co['id'],rid)
-        return view(request,'item_form.html',item=it,editing=True)
+            options=catalog.choices(con,co['id']); suppliers=catalog.supplier_rows(con,co['id']); links=catalog.links(con,co['id'],rid)
+        return view(request,'item_form.html',item=it,editing=True,options=options,suppliers=suppliers,links=links)
 
     @app.post('/items/save')
     async def item_save(request:Request):
@@ -1374,16 +1499,21 @@ def create_app(data_dir=None):
             tax=str(dec(data.get('tax_rate','0')))
             if data.get('tax_mode','taxable') not in ('taxable','exempt','excluded'):
                 raise ValueError('MWST-Behandlung ungueltig')
-            if dec(price)<0 or dec(cost)<0 or dec(stock)<0:
-                raise ValueError('Preis, Kosten und Bestand duerfen nicht negativ sein')
-            fields=('sku','name','kind','category','description','cost','price','tax_rate','tax_mode','stock','track_stock','reorder_point','image_path')
+            if dec(price)<0 or dec(cost)<0:
+                raise ValueError('Preis und Kosten duerfen nicht negativ sein')
+            fields=('sku','name','kind','category','description','cost','price','tax_rate','tax_mode','stock','track_stock','reorder_point','image_path')+catalog.ITEM_META
             with transaction(db_path,True) as con:
                 existing=fetch(con,'items',co['id'],rid) if rid else None
+                if dec(stock)<min(dec(existing['stock']) if existing else Decimal(0),Decimal(0)) or dec(stock)>1000000:
+                    raise ValueError('Bestand ungueltig: Fehlbestand darf nicht groesser werden')
                 img=item_image(con,co['id'],data.get('image'),existing['image_path'] if existing else '')
                 values=[str(data.get('sku','')).strip() or 'ART-'+uuid.uuid4().hex[:8].upper(),name,
                         str(data.get('kind','product')),str(data.get('category',''))[:100],
                         str(data.get('description',''))[:2000],cost,price,tax,str(data.get('tax_mode','taxable')),stock,
                         1 if data.get('track_stock') else 0,reorder_point,img]
+                meta={k:str(data.get(k,existing[k] if existing else '')).strip()[:20 if k=='unit' else 2000 if k=='internal_note' else 120] for k in catalog.ITEM_META}
+                values.extend(meta.values())
+                for k in ('unit','lagerort'): catalog.remember(con,co['id'],k,meta[k])
                 if rid:
                     con.execute('UPDATE items SET '+','.join(f+'=?' for f in fields)+' WHERE id=? AND company_id=?',(*values,rid,co['id']))
                     if dec(stock) != dec(existing['stock']):
@@ -1392,6 +1522,19 @@ def create_app(data_dir=None):
                 else:
                     con.execute('INSERT INTO items(company_id,'+','.join(fields)+') VALUES(?,'+','.join('?' for _ in fields)+')',(co['id'],*values))
                     rid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
+                if data.get('supplier_links_present')=='1':
+                    ids=data.getlist('supplier_id'); skus=data.getlist('supplier_sku'); costs=data.getlist('supplier_cost'); primary=str(data.get('primary_supplier',''))
+                    if len(ids)!=len(skus) or len(ids)!=len(costs) or len(ids)>200: raise ValueError('Lieferantenzuordnung ungueltig')
+                    entries=[]; seen=set()
+                    for sid,sku,scost in zip(ids,skus,costs):
+                        if not sid: continue
+                        if not sid.isdigit() or sid in seen or not one(con,'SELECT id FROM suppliers WHERE company_id=? AND id=?',(co['id'],sid)): raise ValueError('Lieferant ungueltig oder doppelt')
+                        seen.add(sid)
+                        if scost and not 0<=dec(scost)<=999999999: raise ValueError('Lieferantenpreis ungueltig')
+                        entries.append((co['id'],rid,int(sid),sku.strip()[:120],int(sid==primary),str(dec(scost)) if scost else ''))
+                    if primary and primary not in seen: raise ValueError('Hauptlieferant nicht zugeordnet')
+                    con.execute('DELETE FROM item_suppliers WHERE company_id=? AND item_id=?',(co['id'],rid))
+                    con.executemany('INSERT INTO item_suppliers(company_id,item_id,supplier_id,supplier_sku,is_primary,cost) VALUES(?,?,?,?,?,?)',entries)
                 audit(con,co['id'],user['id'],'Artikel gespeichert',str(rid))
             notify(request,'Artikel gespeichert')
             return redirect('/items')
@@ -1438,6 +1581,9 @@ def create_app(data_dir=None):
                              str(data.get('description',''))[:2000],cost,price,str(tax),mode,str(stock),
                              1 if data.get('track_stock') else 0,str(reorder),image))
                 iid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
+                unit=str(data.get('unit','')).strip()[:20]
+                con.execute('UPDATE items SET unit=? WHERE company_id=? AND id=?',(unit,co['id'],iid))
+                catalog.remember(con,co['id'],'unit',unit)
                 item=dict(fetch(con,'items',co['id'],iid))
                 audit(con,co['id'],user['id'],'Artikel direkt erfasst',f'{sku} / {name}')
             return {'item':item}
@@ -3064,6 +3210,7 @@ def create_app(data_dir=None):
         # keine Mandantendaten herausgeben
         return {'status':'ok','application':'Swiss-invoice-RX'}
 
+    inventory.register(app,db_path,current,view,form,redirect,notify,csv_download)
     return app
 
 app=create_app()

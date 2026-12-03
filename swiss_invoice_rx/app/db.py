@@ -99,6 +99,39 @@ CREATE TABLE IF NOT EXISTS items (
  active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
  UNIQUE(company_id, sku)
 );
+CREATE TABLE IF NOT EXISTS item_catalog (
+ company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN ('unit','lagerort')), name TEXT NOT NULL,
+ PRIMARY KEY(company_id,kind,name)
+);
+CREATE TABLE IF NOT EXISTS suppliers (
+ id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ number TEXT NOT NULL, name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+ phone TEXT NOT NULL DEFAULT '', street TEXT NOT NULL DEFAULT '', building TEXT NOT NULL DEFAULT '',
+ zip TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT 'CH',
+ UNIQUE(company_id,number)
+);
+CREATE TABLE IF NOT EXISTS item_suppliers (
+ company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+ supplier_sku TEXT NOT NULL DEFAULT '', is_primary INTEGER NOT NULL DEFAULT 0, cost TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(company_id,item_id,supplier_id)
+);
+CREATE TABLE IF NOT EXISTS inventory_snapshots (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ title TEXT NOT NULL, as_of TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ company_name TEXT NOT NULL, currency TEXT NOT NULL, price_basis TEXT NOT NULL CHECK(price_basis IN ('cost','price')),
+ finalized_at TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_inventory_company ON inventory_snapshots(company_id,as_of,id);
+CREATE TABLE IF NOT EXISTS inventory_lines (
+ id INTEGER PRIMARY KEY, snapshot_id INTEGER NOT NULL REFERENCES inventory_snapshots(id) ON DELETE CASCADE,
+ sku TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL, unit TEXT NOT NULL, lagerort TEXT NOT NULL,
+ original_stock TEXT NOT NULL, original_cost TEXT NOT NULL, original_price TEXT NOT NULL,
+ quantity TEXT NOT NULL, valuation_price TEXT NOT NULL, track_stock INTEGER NOT NULL, active INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_inventory_lines_snapshot ON inventory_lines(snapshot_id,id);
 CREATE TABLE IF NOT EXISTS invoices (
  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
  kind TEXT NOT NULL CHECK(kind IN ('invoice','quote','credit')),
@@ -159,6 +192,11 @@ CREATE TABLE IF NOT EXISTS stock_movements (
  invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL,
  quantity TEXT NOT NULL, note TEXT NOT NULL, at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS winoffice_sources (
+ id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL, record_id INTEGER NOT NULL, original_number TEXT NOT NULL,
+ source_json TEXT NOT NULL, imported_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS activity (
  id INTEGER PRIMARY KEY, company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE,
  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -193,7 +231,7 @@ def initialize(path):
                       'can_create_company': 'INTEGER NOT NULL DEFAULT 0',
                       'invited_from_company_id': 'INTEGER DEFAULT NULL'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
-            'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'"},
+            'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'", **{k: "TEXT NOT NULL DEFAULT ''" for k in ('unit','lagerort','product_group','barcode','manufacturer','internal_note')}},
             'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''" },
             'companies': {
                 'business_type': "TEXT NOT NULL DEFAULT 'company'",
