@@ -156,7 +156,9 @@ class WebTests(unittest.TestCase):
         self.assertIn('Rechnungsvorlage gespeichert',r.text)
         r=self.client.get('/invoices/2/pdf')
         self.assertEqual(r.content[:4],b'%PDF')
-        self.assertIn('Ihre Dienstleistungsrechnung',PdfReader(io.BytesIO(r.content)).pages[0].extract_text())
+        # Existing drafts keep their own selected design even after the standard changes.
+        self.assertNotIn('Ihre Dienstleistungsrechnung',PdfReader(io.BytesIO(r.content)).pages[0].extract_text())
+        self.assertIn('Ihre Dienstleistungsrechnung',PdfReader(io.BytesIO(self.client.get('/templates/preview.pdf').content)).pages[0].extract_text())
         self.client.post('/invoices/1/issue',data={'_csrf':self.csrf()})
         archived=Path(self.tmp.name)/'archive'/'1'/'00000001.pdf'
         self.assertTrue(archived.exists())

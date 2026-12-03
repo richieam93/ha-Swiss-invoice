@@ -17,6 +17,9 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     if(free && update) form.requestSubmit(refresh);
   }
   function render() {
+    const senderValue=k=>{const el=form.elements['template_sender_'+k];return form.elements.template_sender_mode?.value==='custom'?(el?.value.trim()||''):(el?.placeholder||'');};
+    const sender=$('studio-sender');
+    if(sender){sender.replaceChildren();[senderValue('name'),[senderValue('street'),senderValue('building')].filter(Boolean).join(' '),[senderValue('zip'),senderValue('city')].filter(Boolean).join(' '),senderValue('email')].forEach((line,i)=>{if(i)sender.append(document.createElement('br'));sender.append(document.createTextNode(line));});$('studio-wordmark').textContent=senderValue('name');}
     const color = $('tpl-color').value;
     const style = $('tpl-style').value;
     paper.dataset.style = style;
@@ -55,8 +58,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     $('preview-terms').hidden = !$('tpl-terms').checked || kind !== 'invoice';
     $('preview-pages').hidden = !$('tpl-pages').checked;
     const logo = $('studio-logo');
-    if (logo) logo.hidden = !$('tpl-logo').checked;
-    $('studio-wordmark').hidden = Boolean(logo && $('tpl-logo').checked);
+    if (logo) logo.hidden = !$('tpl-logo').checked || !logo.getAttribute('src');
+    $('studio-wordmark').hidden = Boolean(logo && !logo.hidden);
   }
   function markDirty() {
     changed = true;
@@ -64,6 +67,9 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     state.classList.add('is-dirty');
     render();
   }
+  const logoInput=form.elements.template_logo_upload;
+  const savedLogo=$('studio-logo')?.getAttribute('src');let localLogo=null;
+  logoInput?.addEventListener('change',()=>{const file=logoInput.files?.[0];localLogo=null;const logo=$('studio-logo');if(savedLogo)logo.src=savedLogo;else logo.removeAttribute('src');if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(logoInput.files?.[0]===file){localLogo=reader.result;logo.src=localLogo;render();}};reader.readAsDataURL(file);}render();});
   form.addEventListener('input', markDirty);
   form.addEventListener('change', markDirty);
   // Choosing another preview type does not modify the design itself.
@@ -97,6 +103,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   });
   $('studio-undo').addEventListener('click', () => {
     form.reset();
+    localLogo=null;
+    if(savedLogo)$('studio-logo').src=savedLogo;else $('studio-logo').removeAttribute('src');
     changed = false;
     state.textContent = 'Gespeichert';
     state.classList.remove('is-dirty');

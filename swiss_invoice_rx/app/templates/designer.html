@@ -8,8 +8,8 @@
  <div class="page-actions"><a class="btn" href="{{ ingress_prefix }}/templates">&larr; Zur Vorlagenbibliothek</a></div>
 </div>
 <section class="card designer-current-template mb-3"><div><span class="eyebrow">AKTIVE VORLAGE</span><strong>{{ active_template.name if active_template else 'Standard' }}</strong><p class="small-help">{{ 'Freies A4-Layout ist aktiv.' if settings.designer_enabled else 'Zurzeit wird das Standardlayout verwendet.' }}</p></div><a class="btn btn-sm" href="{{ ingress_prefix }}/templates">Vorlagen-Studio öffnen →</a></section>
-<div class="designer-notice" role="note"><b>So funktioniert's:</b> Element anklicken, ziehen oder rechts millimetergenau einstellen. Logos und Bilder dürfen auch über den Seitenrand hinausreichen. Unten rechts am Element die Grösse ändern. Mit <b>PDF-Muster ansehen</b> die echte Ausgabe prüfen. <b>Wichtig:</b> Positionstabelle, Total und Bemerkungen fliessen bei langen Rechnungen automatisch auf Folgeseiten weiter. Der standardisierte Swiss-QR-Zahlteil bleibt geschützt.</div>
-<div id="layout-designer" class="designer-shell" data-company="{{ settings.name|e }}" data-address="{{ (settings.street ~ ' ' ~ settings.building ~ '\n' ~ settings.zip ~ ' ' ~ settings.city)|e }}" data-title="{{ settings.template_title|e }}" data-footer="{{ settings.template_footer|e }}" data-notes="{{ settings.default_invoice_notes|e }}" data-logo="{{ 1 if document_logo_available and settings.template_show_logo else 0 }}" data-accent="{{ settings.template_accent|e }}" data-terms="{{ settings.payment_terms|e }}" data-enabled="{{ 1 if settings.designer_enabled else 0 }}" data-tax-registered="{{ 1 if settings.tax_registered else 0 }}">
+<section class="card mb-3"><form method="post" action="{{ ingress_prefix }}/templates/activate" class="flex-row" id="designer-switch-template"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="return_to" value="designer"><input type="hidden" name="company_id" value="{{ settings.id }}"><label>Andere Vorlage aktivieren &amp; bearbeiten <select name="template_id">{% for item in library %}<option value="{{ item.id }}" {% if item.active %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label><button class="btn btn-secondary">Vorlage öffnen</button></form></section><div class="designer-notice" role="note"><b>So funktioniert's:</b> Element anklicken, ziehen oder rechts millimetergenau einstellen. Logos und Bilder dürfen auch über den Seitenrand hinausreichen. Unten rechts am Element die Grösse ändern. Mit <b>PDF-Muster ansehen</b> die echte Ausgabe prüfen. <b>Wichtig:</b> Positionstabelle, Total und Bemerkungen fliessen bei langen Rechnungen automatisch auf Folgeseiten weiter. Der standardisierte Swiss-QR-Zahlteil bleibt geschützt.</div>
+<div id="layout-designer" class="designer-shell" data-company="{{ sender.name|e }}" data-address="{{ (sender.street ~ ' ' ~ sender.building ~ '\n' ~ sender.zip ~ ' ' ~ sender.city)|e }}" data-email="{{ sender.email|e }}" data-title="{{ settings.template_title|e }}" data-footer="{{ settings.template_footer|e }}" data-notes="{{ settings.default_invoice_notes|e }}" data-logo="{{ 1 if document_logo_available and settings.template_show_logo else 0 }}" data-accent="{{ settings.template_accent|e }}" data-terms="{{ settings.payment_terms|e }}" data-enabled="{{ 1 if settings.designer_enabled else 0 }}" data-tax-registered="{{ 1 if settings.tax_registered else 0 }}">
   <section class="designer-pal card" aria-label="Elemente">
     <h2>Bausteine</h2><p class="small-help">Zum Hinzufügen klicken. Jeder Block kann danach frei verschoben werden.</p>
     <div id="designer-tools" class="designer-tools">
@@ -77,12 +77,13 @@
 <section class="card designer-save-card" aria-labelledby="designer-save-title">
  <div><h2 id="designer-save-title">Vorlage speichern und testen</h2>
   <p class="small-help">Mit aktivierter Checkbox wird das freie Layout in der aktiven Vorlage gespeichert und für neue Belege verwendet. Ohne Aktivierung bleibt das Standardlayout aktiv; dein freies Design bleibt gespeichert.</p></div>
- <form id="designer-save-form" method="post" action="{{ ingress_prefix }}/templates/designer/save">
+ <form id="designer-save-form" method="post" enctype="multipart/form-data" action="{{ ingress_prefix }}/templates/designer/save">
    <input type="hidden" name="_csrf" value="{{ csrf }}" id="designer-csrf">
    <input type="hidden" name="company_id" value="{{ settings.id }}">
    {% if active_template %}<input type="hidden" name="active_template_id" value="{{ active_template.id }}">{% endif %}
    <input type="hidden" name="designer_layout" id="designer-layout-json">
    <label class="designer-activation"><input type="checkbox" name="designer_enabled" id="designer-enabled" value="1" {% if settings.designer_enabled or not settings.designer_layout %}checked{% endif %}> Freies Layout für neue PDFs aktivieren</label>
+   <section class="form-section"><h3>Eigener Briefkopf &amp; Logo</h3>{% include "template_identity_fields.html" %}</section>
    <div class="designer-save-actions">
       <label>PDF-Muster als <select name="_preview_kind" id="designer-kind"><option value="invoice">Rechnung</option><option value="quote">Offerte</option><option value="credit">Gutschrift</option></select></label>
       <button type="submit" class="btn btn-secondary" id="designer-pdf-preview" formaction="{{ ingress_prefix }}/templates/designer/preview.pdf" formtarget="_blank">PDF-Muster ansehen</button>
@@ -95,5 +96,5 @@
  </form>
 </section>
 <script id="designer-initial" type="application/json">{{ layout|tojson }}</script>
-<script src="{{ ingress_prefix }}/static/designer.js?v=2124" defer></script>
+<script src="{{ ingress_prefix }}/static/designer.js?v=2127" defer></script>
 {% endblock %}

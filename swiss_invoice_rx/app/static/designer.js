@@ -54,15 +54,17 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     }
   }
   function entryText(b) {
-    const co=root.dataset.company || 'Mein Geschäft';
-    const texts={logo:'Logo – noch keines hinterlegt',sender:co+'\n'+root.dataset.address+'\ninfo@beispiel.ch',recipient:'Musterkunde AG\nMusterstrasse 8\n8000 Zürich',title:root.dataset.title||'Rechnung',number:'Nr. RE-2026-00001',dates:'Datum: 08.11.2026\nFällig: 08.12.2026\nLeistung: 08.11.2026',subject:'Projekt / Betreff',uid:taxEnabled?'UID / MWST: CHE-000.000.000':'UID: CHE-000.000.000',notes:root.dataset.notes||'Besten Dank für Ihren Auftrag.',terms:root.dataset.terms||'Zahlbar innert 30 Tagen.',footer:root.dataset.footer||'Vielen Dank für Ihren Auftrag.',text:b.text||'Doppelklicken und rechts eigenen Text eingeben'};
+    const senderValue=k=>{const el=form.elements['template_sender_'+k];return form.elements.template_sender_mode?.value==='custom'?(el?.value.trim()||''):(el?.placeholder||'');};
+    const co=senderValue('name')||root.dataset.company||'Mein Geschäft';
+    const texts={logo:'Logo – noch keines hinterlegt',sender:[co,[senderValue('street'),senderValue('building')].filter(Boolean).join(' '),[senderValue('zip'),senderValue('city')].filter(Boolean).join(' '),senderValue('email'),senderValue('phone')].filter(Boolean).join('\n'),recipient:'Musterkunde AG\nMusterstrasse 8\n8000 Zürich',title:root.dataset.title||'Rechnung',number:'Nr. RE-2026-00001',dates:'Datum: 08.11.2026\nFällig: 08.12.2026\nLeistung: 08.11.2026',subject:'Projekt / Betreff',uid:taxEnabled?'UID / MWST: CHE-000.000.000':'UID: CHE-000.000.000',notes:root.dataset.notes||'Besten Dank für Ihren Auftrag.',terms:root.dataset.terms||'Zahlbar innert 30 Tagen.',footer:root.dataset.footer||'Vielen Dank für Ihren Auftrag.',text:b.text||'Doppelklicken und rechts eigenen Text eingeben'};
     let val=texts[b.kind]||'';
     if(b.kind==='text')val=val.replaceAll('{kunde}','Musterkunde AG').replaceAll('{nummer}','RE-2026-00001').replaceAll('{firma}',co).replaceAll('{datum}','08.11.2026').replaceAll('{faellig}','08.12.2026').replaceAll('{betrag}','318.90').replaceAll('{waehrung}','CHF');
     return val;
   }
+  let localTemplateLogo=null;
   function contentFor(b, host){
-    if(b.kind==='logo' && root.dataset.logo==='1'){
-      const img=document.createElement('img');img.alt='Firmenlogo';img.src=SWISS_BASE + '/media/logo';img.style.objectFit=b.fit||'contain';host.append(img);
+    if(b.kind==='logo' && (root.dataset.logo==='1'||localTemplateLogo)){
+      const img=document.createElement('img');img.alt='Firmenlogo';img.src=localTemplateLogo||SWISS_BASE + '/media/template-logo';img.style.objectFit=b.fit||'contain';host.append(img);
     } else if(b.kind==='image' && /^[a-f0-9]{32}\.jpg$/.test(b.asset||'')){
       const img=document.createElement('img');img.alt='Eigenes Bild';img.src=SWISS_BASE + '/templates/designer/image/'+b.asset;img.style.objectFit=b.fit||'contain';host.append(img);
     } else if(b.kind==='table'){
@@ -235,6 +237,9 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       checkpoint();b.asset=data.asset;render();markDirty();status.textContent='Bild hochgeladen. Bitte Vorlage speichern.';
     }catch(err){status.textContent=err.message||'Upload fehlgeschlagen.';}
   });
+  form.querySelectorAll('[name^=template_sender_]').forEach(el=>el.addEventListener('input',()=>{render();markDirty();}));
+  form.elements.template_logo_upload?.addEventListener('change',()=>{const file=form.elements.template_logo_upload.files?.[0];localTemplateLogo=null;if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(form.elements.template_logo_upload.files?.[0]===file){localTemplateLogo=reader.result;render();}};reader.readAsDataURL(file);}render();markDirty();});
+  form.elements.template_sender_mode?.addEventListener('change',()=>{render();markDirty();});
   $('designer-enabled').addEventListener('change',markDirty);
   form.addEventListener('submit',e=>{
     const saveAs=e.submitter?.id==='designer-save-as';

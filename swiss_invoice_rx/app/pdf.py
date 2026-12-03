@@ -11,6 +11,7 @@ from reportlab.pdfgen import canvas
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from .billing import money, cents, discount_details, discount_adjustment
 from .qr import build_payload, qr_image, normalize_iban
+from .template_library import display_sender
 
 W, H = A4
 MM = 72 / 25.4
@@ -91,6 +92,7 @@ def party_lines(p):
 
 
 def section_header(c, inv, company, customer, page=1, preview=False):
+    sender = display_sender(company)
     style = company.get('template_style', 'modern')
     accent = company.get('template_accent', company.get('color', '#2563eb'))
     if style != 'modern':
@@ -130,10 +132,10 @@ def section_header(c, inv, company, customer, page=1, preview=False):
                 pass
     else:
         if mirror:
-            right(c, W-M, H-64, company.get('name', ''), 17, accent, True)
+            right(c, W-M, H-64, sender.get('name', ''), 17, accent, True)
         else:
-            txt(c, M, H-64, company.get('name', ''), 17, accent, True)
-    for index, line in enumerate(party_lines(company) + [company.get('email', ''), company.get('phone', '')]):
+            txt(c, M, H-64, sender.get('name', ''), 17, accent, True)
+    for index, line in enumerate(party_lines(sender) + [sender.get('email', ''), sender.get('phone', '')]):
         if line:
             if mirror:
                 txt(c, M, H-54-index*13, line, 9, MUTED, index==0)
@@ -459,7 +461,8 @@ def make_reminder_pdf(inv, company, customer, reminder, outstanding):
             txt(c, M, H-65, company['name'], 17, accent, True)
     else:
         txt(c, M, H-65, company['name'], 17, accent, True)
-    for i, line in enumerate(party_lines(company) + [company.get('email',''), company.get('phone','')]):
+    sender=display_sender(company)
+    for i, line in enumerate(party_lines(sender) + [sender.get('email',''), sender.get('phone','')]):
         if line:
             right(c, W-M, H-62-i*13, line, 9, MUTED)
     y = H-175

@@ -13,7 +13,9 @@ TEMPLATE_FIELDS = (
     'default_invoice_notes', 'template_table_style', 'template_logo_size',
     'template_body_size', 'template_show_page_numbers',
     'template_logo_x_mm','template_logo_y_mm','template_logo_height_mm','template_logo_fit',
-    'designer_enabled', 'designer_layout',
+    'designer_enabled', 'designer_layout', 'template_logo_path', 'template_sender_mode',
+    'template_sender_name','template_sender_street','template_sender_building',
+    'template_sender_zip','template_sender_city','template_sender_country','template_sender_email','template_sender_phone',
 )
 
 DEFAULTS = {
@@ -27,7 +29,8 @@ DEFAULTS = {
     'template_body_size':9, 'template_show_page_numbers':1,
     'template_logo_x_mm':'15','template_logo_y_mm':'16',
     'template_logo_height_mm':'19','template_logo_fit':'contain',
-    'designer_enabled':0, 'designer_layout':'',
+    'designer_enabled':0, 'designer_layout':'', 'template_logo_path':'', 'template_sender_mode':'inherit',
+    **{'template_sender_'+k:'' for k in ('name','street','building','zip','city','country','email','phone')},
 }
 
 
@@ -36,7 +39,7 @@ def snapshot(company):
 
 
 def as_json(data):
-    return json.dumps({key: data[key] for key in TEMPLATE_FIELDS}, ensure_ascii=False,
+    return json.dumps({key: data.get(key, DEFAULTS[key]) for key in TEMPLATE_FIELDS}, ensure_ascii=False,
                       sort_keys=True, separators=(',', ':'))
 
 
@@ -60,3 +63,10 @@ def ensure_named(name):
     if not (1 <= len(name) <= 60) or any(ord(ch)<32 for ch in name):
         raise ValueError('Vorlagenname: Bitte 1 bis 60 gueltige Zeichen eingeben.')
     return name
+
+
+def display_sender(company):
+    """Presentation only; the legal company and QR creditor are not changed."""
+    if company.get('template_sender_mode')=='custom':
+        return {**company, **{k:company.get('template_sender_'+k,'') for k in ('name','street','building','zip','city','country','email','phone')}}
+    return dict(company)

@@ -238,8 +238,12 @@ def initialize(path):
             'inventory_lines': {'kind': "TEXT NOT NULL DEFAULT 'product'", 'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
             'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'", **{k: "TEXT NOT NULL DEFAULT ''" for k in ('unit','lagerort','product_group','barcode','manufacturer','internal_note')}},
-            'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''" },
+            'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''", 'layout_snapshot': "TEXT NOT NULL DEFAULT ''", 'layout_name': "TEXT NOT NULL DEFAULT ''" },
             'companies': {
+                'archived_at': "TEXT NOT NULL DEFAULT ''",
+                'template_logo_path': "TEXT NOT NULL DEFAULT ''",
+                'template_sender_mode': "TEXT NOT NULL DEFAULT 'inherit'",
+                **{'template_sender_'+k: "TEXT NOT NULL DEFAULT ''" for k in ('name','street','building','zip','city','country','email','phone')},
                 'business_type': "TEXT NOT NULL DEFAULT 'company'",
                 'quote_prefix': "TEXT NOT NULL DEFAULT 'OF'",
                 'credit_prefix': "TEXT NOT NULL DEFAULT 'GS'",
@@ -283,7 +287,10 @@ def initialize(path):
             for field, declaration in columns.items():
                 if field not in existing:
                     con.execute(f'ALTER TABLE {table} ADD COLUMN {field} {declaration}')
-        con.execute('PRAGMA user_version=16')
+        con.execute('CREATE TABLE IF NOT EXISTS company_id_counter (id INTEGER PRIMARY KEY CHECK(id=1),last_id INTEGER NOT NULL)')
+        con.execute('INSERT OR IGNORE INTO company_id_counter VALUES(1,0)')
+        con.execute('UPDATE company_id_counter SET last_id=MAX(last_id,(SELECT COALESCE(MAX(id),0) FROM companies)) WHERE id=1')
+        con.execute('PRAGMA user_version=17')
         con.execute('PRAGMA journal_mode=WAL')
         con.commit()
     finally:
@@ -325,3 +332,8 @@ def next_user_id(con):
 def audit(con, company_id, user_id, action, detail=''):
     con.execute('INSERT INTO activity(company_id,user_id,action,detail) VALUES(?,?,?,?)',
                 (company_id, user_id, action, str(detail)[:300]))
+
+
+def next_company_id(con):
+    con.execute('UPDATE company_id_counter SET last_id=MAX(last_id,(SELECT COALESCE(MAX(id),0) FROM companies))+1 WHERE id=1')
+    return con.execute('SELECT last_id FROM company_id_counter WHERE id=1').fetchone()[0]

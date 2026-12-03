@@ -72,7 +72,7 @@
   <div class="nav-help-divider"></div>
   <a href="{{ ingress_prefix }}/help" class="nav-link nav-help-link" data-nav-key="help"><span aria-hidden="true">?</span> Hilfe &amp; Einstieg</a>
  </nav>
- <div class="sidebar-bottom">{% if user.is_superadmin %}<a class="company-add" href="{{ ingress_prefix }}/companies/new">＋ Weiteres Geschäft</a>{% endif %}
+ <div class="sidebar-bottom">{% if user.is_superadmin %}<a class="company-add" href="{{ ingress_prefix }}/companies/new">＋ Weiteres Geschäft</a><a class="company-add" href="{{ ingress_prefix }}/companies/manage">Geschäfte verwalten</a>{% endif %}
  <div class="user-card"><div class="avatar">{{ user.full_name[:1]|upper }}</div><div><b>{{ user.full_name }}</b><small>{{ user.email }}</small></div></div>
  <a class="logout-btn" href="{{ ingress_prefix }}/account">Mein Konto / Passwort ändern</a>
  <form action="{{ ingress_prefix }}/logout" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><button type="submit" class="logout-btn">Abmelden ↗</button></form>
@@ -84,7 +84,7 @@
 <main class="content">
 {% if flash %}<div class="notice {{ flash[0] }}">{{ flash[1] }}</div>{% endif %}
 {% block content %}{% endblock %}
-</main><footer class="app-footer">Swiss-invoice-RX 2.12.6 · Lokale Rechnungsverwaltung · Schweiz</footer></div>
+</main><footer class="app-footer">Swiss-invoice-RX 2.12.7 · Lokale Rechnungsverwaltung · Schweiz</footer></div>
 </div>
 {% else %}
 <div class="auth-layout"><div class="auth-visual auth-visual-image">{% if site_login_logo %}<img src="{{ ingress_prefix }}/media/login-logo" alt="Swiss-invoice-RX Anmeldelogo" class="auth-site-logo">{% else %}<div class="auth-wordmark">Swiss-invoice<span> RX</span></div>{% endif %}<div class="auth-visual-badge">Schweizer Rechnungen · lokal &amp; sicher</div></div><div class="auth-panel">{% if site_login_logo %}<img src="{{ ingress_prefix }}/media/login-logo" alt="Swiss-invoice-RX Anmeldelogo" class="auth-mobile-logo">{% endif %}{% if flash %}<div class="notice {{ flash[0] }}">{{ flash[1] }}</div>{% endif %}{% block authcontent %}{% endblock %}</div></div>

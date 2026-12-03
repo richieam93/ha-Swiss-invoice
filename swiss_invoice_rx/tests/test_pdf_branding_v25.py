@@ -67,7 +67,7 @@ class PdfBrandingTests(unittest.TestCase):
         studio=self.client.get('/templates')
         self.assertEqual(studio.status_code,200)
         self.assertIn('id="studio-logo"',studio.text)
-        self.assertIn('/media/logo',studio.text)
+        self.assertIn('/media/template-logo',studio.text)
         designer=self.client.get('/templates/designer')
         self.assertEqual(designer.status_code,200)
         self.assertIn('data-logo="1"',designer.text)
@@ -170,7 +170,7 @@ class PdfBrandingTests(unittest.TestCase):
         initialize(self.root/'rechnung.sqlite3')
         with db_connect(self.root/'rechnung.sqlite3') as con:
             self.assertEqual(con.execute('SELECT pdf_show_draft_mark FROM companies WHERE id=1').fetchone()[0],1)
-            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0],16)
+            self.assertEqual(con.execute('PRAGMA user_version').fetchone()[0],17)
 
 
 if __name__=='__main__':unittest.main()

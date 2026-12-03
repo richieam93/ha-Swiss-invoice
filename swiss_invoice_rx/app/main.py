@@ -26,7 +26,7 @@ from PIL import Image, UnidentifiedImageError
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
-from .db import initialize, transaction, one, allrows, audit, db_connect, next_user_id
+from .db import initialize, transaction, one, allrows, audit, db_connect, next_user_id, next_company_id
 from .business_profile import BUSINESS_TYPES, parse_profile
 from .billing import (dec, cents, money, num, percent, hash_password, check_password, discount_details,
                       future, valid_date, safe_color, invoice_status)
@@ -41,12 +41,12 @@ from .diagnostics import company_checks, invoice_checks
 from .numbering import (assign_number, peek_number, ensure_available, valid_prefix,
                         valid_counter, valid_padding)
 from .template_library import (TEMPLATE_FIELDS, snapshot, as_json, create_initial,
-                               set_live_company, ensure_named)
+                               set_live_company, ensure_named, display_sender, DEFAULTS)
 from .designer import parse_layout, dumps_layout, default_layout
 from .search import search_all
 from .system_check import check_installation
 from .branding import (uploaded_logo, save_company_logo, save_site_logo,
-                       site_logo_path, company_logo_path, document_logo_path)
+                       site_logo_path, company_logo_path, document_logo_path, layout_logo_path)
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DIR = HERE.parent / 'storage'
@@ -155,7 +155,7 @@ def create_app(data_dir=None):
         """Mitgliedschaften und eine feste Einzelgeschaefts-Zuweisung durchsetzen."""
         return [dict(x) for x in allrows(con, '''SELECT c.*,m.role FROM memberships m
             JOIN companies c ON c.id=m.company_id
-            WHERE m.user_id=? AND (? IS NULL OR c.id=?) ORDER BY c.name''',
+            WHERE m.user_id=? AND c.archived_at='' AND (? IS NULL OR c.id=?) ORDER BY c.name''',
             (user['id'],user['restricted_company_id'],user['restricted_company_id']))]
 
     def current(request, role='viewer'):
@@ -171,6 +171,8 @@ def create_app(data_dir=None):
                 raise HTTPException(403, 'Kein Unternehmen zugeordnet')
             company = next((x for x in memberships if x['id'] == cid), memberships[0])
             if cid != company['id']:
+                if cid is not None and request.method not in ('GET','HEAD','OPTIONS') and not one(con,"SELECT 1 FROM companies WHERE id=? AND archived_at=''",(cid,)):
+                    raise HTTPException(409,'Geschäft nicht mehr verfügbar. Bitte Seite neu laden.')
                 request.session['cid'] = company['id']
         if {'viewer':0,'editor':1,'admin':2}[company['role']] < {'viewer':0,'editor':1,'admin':2}[role]:
             raise HTTPException(403, 'Keine Berechtigung fuer diese Aktion')
@@ -191,6 +193,15 @@ def create_app(data_dir=None):
         if selected_company and name in ('invoice_form.html','item_form.html','item_catalog.html','items.html'):
             with transaction(db_path) as con:
                 context.setdefault('item_types',catalog.types(con,selected_company['id']))
+                if name=='invoice_form.html':
+                    context['layout_choices']=invoice_layout_choices(con,selected_company)
+                    inv=context['invoice']
+                    if inv.get('layout_snapshot') and not inv.get('layout_selection'):
+                        inv['layout_selection']='saved'
+                    elif not inv.get('layout_selection'):
+                        inv['layout_selection']=str(next((r['id'] for r in context['layout_choices'] if r['active']),0))
+                    if inv.get('layout_snapshot'):
+                        inv['layout_notes']=json.loads(inv['layout_snapshot']).get('default_invoice_notes','')
         return TEMPLATES.TemplateResponse(request, name, {
             'user':user, 'company_menu':memberships, 'active_company':selected_company,
             'csrf':request.session['csrf'], 'flash':request.session.pop('flash', None),
@@ -342,7 +353,45 @@ def create_app(data_dir=None):
             raise ValueError('Bitte einen Kunden waehlen')
         return fetch(con, 'customers', cid, int(customer_id))
 
+    def invoice_layout_choices(con, co):
+        rows=[dict(r) for r in allrows(con,'SELECT id,name,active,payload FROM invoice_templates WHERE company_id=? ORDER BY active DESC,name COLLATE NOCASE',(co['id'],))]
+        if not rows:
+            return [{'id':0,'name':'Standard','active':1,'notes':co.get('default_invoice_notes','')}]
+        for row in rows:
+            payload=json.loads(row.pop('payload'))
+            row['notes']=(co if row['active'] else payload).get('default_invoice_notes','')
+        return rows
+
+    def resolve_invoice_layout(con, co, selection=None, existing=None):
+        if selection in (None,'','saved') and existing and existing.get('layout_snapshot'):
+            return json.loads(existing['layout_snapshot']),existing['layout_name']
+        if selection=='saved':
+            raise ValueError('Keine gespeicherte Belegvorlage vorhanden.')
+        if selection in (None,'','0',0):
+            row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND active=1',(co['id'],))
+        else:
+            try: tid=int(selection)
+            except (TypeError,ValueError): raise ValueError('Ungültige Vorlage.')
+            row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND id=?',(co['id'],tid))
+            if row is None: raise ValueError('Vorlage nicht in diesem Geschäft vorhanden.')
+        options=snapshot(co) if not row or row['active'] else {**DEFAULTS,**json.loads(row['payload'])}
+        sender=display_sender({**co,**options})
+        options.update({'template_sender_'+k:sender.get(k,'') for k in ('name','street','building','zip','city','country','email','phone')})
+        options['template_sender_mode']='custom'
+        # Freeze the effective logo (including a business-logo fallback) for this draft.
+        logo=layout_logo_path(root,{**co,**options})
+        options['template_logo_path']=str(logo.relative_to(root)) if logo else ''
+        if not logo: options['template_show_logo']=0
+        return options,row['name'] if row else 'Standard'
+
+    def invoice_layout_company(co, inv):
+        return {**co,**json.loads(inv.get('layout_snapshot') or '{}')}
+
     def write_invoice(con, cid, data, kind, company, existing=None, author=None, silent=False):
+        if data.get('company_id') is not None and str(data.get('company_id'))!=str(cid):
+            raise ValueError('Geschäft gewechselt. Bitte Seite neu laden.')
+        design,design_name=resolve_invoice_layout(con,company,data.get('layout_selection'),existing)
+
         cust_id = data.get('customer_id')
         if data.get('new_customer_name'):
             cd = {x.replace('new_customer_',''):str(data.get(x,'')) for x in (
@@ -382,6 +431,7 @@ def create_app(data_dir=None):
                 currency,subject,notes,discount,subtotal,tax_total,total,tax_breakdown) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (cid,kind,number,*vals))
             iid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=? WHERE id=? AND company_id=?',(as_json(design),design_name,iid,cid))
         for pos,ln in enumerate(result['lines'],1):
             item_id = ln['item_id']
             if item_id:
@@ -403,6 +453,11 @@ def create_app(data_dir=None):
             (cid,kind,number,src['customer_id'],date_value,date_value,due,src['currency'],
              'draft',src.get('subject',''),src['notes'],src['discount'],src['subtotal'],src['tax_total'],src['total'],src['tax_breakdown'],src['id']))
         iid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        if src.get('layout_snapshot'):
+            design,design_name=json.loads(src['layout_snapshot']),src['layout_name']
+        else:
+            design,design_name=resolve_invoice_layout(con,company)
+        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=? WHERE id=? AND company_id=?',(as_json(design),design_name,iid,cid))
         origin=allrows(con,'SELECT * FROM invoice_lines WHERE invoice_id=? AND company_id=? ORDER BY position',(src['id'],cid))
         if credit:
             rows=[]
@@ -425,10 +480,10 @@ def create_app(data_dir=None):
 
     def pdf_for(con, inv, company, cid, preview=False):
         inv=dict(inv)
-        c = dict(company)
+        c = invoice_layout_company(company, inv)
         if inv.get('company_snapshot') and inv['company_snapshot'] != '{}':
             c=json.loads(inv['company_snapshot'])
-        logo = document_logo_path(root, c)
+        logo = layout_logo_path(root, c)
         c['logo_path'] = str(logo) if logo else ''
         c['designer_asset_root'] = str(root/'uploads'/'designs'/str(cid))
         if inv.get('customer_snapshot') and inv['customer_snapshot'] != '{}':
@@ -463,7 +518,7 @@ def create_app(data_dir=None):
                             (str(dec(item['stock'])-qty),item_id,cid))
                 con.execute('INSERT INTO stock_movements(company_id,item_id,invoice_id,quantity,note) VALUES(?,?,?,?,?)',
                             (cid,item_id,inv['id'],str(-qty),'Rechnung '+inv['number']))
-        cs=dict(company)
+        cs=invoice_layout_company(company,inv)
         cs.pop('role',None)
         con.execute('''UPDATE invoices SET status='sent',customer_snapshot=?,company_snapshot=?,issued_at=?,
                        updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?''',
@@ -523,7 +578,7 @@ def create_app(data_dir=None):
                 con.execute('''INSERT INTO users(id,email,full_name,password_hash,session_nonce,is_superadmin)
                     VALUES(?,?,?,?,?,1)''',
                     (uid,email,str(data.get('full_name','Admin')).strip() or 'Admin', hash_password(pwd),login_nonce))
-                con.execute('INSERT INTO companies(name) VALUES(?)',(name,))
+                con.execute('INSERT INTO companies(id,name) VALUES(?,?)',(next_company_id(con),name))
                 cid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
                 con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(?,?,'admin')",(cid,uid))
             request.session.clear()
@@ -563,6 +618,7 @@ def create_app(data_dir=None):
             con.execute("UPDATE users SET failed_logins=0,locked_until='',session_nonce=? WHERE id=?",
                         (login_nonce,u['id']))
             m=one(con,'''SELECT company_id FROM memberships WHERE user_id=?
+                AND company_id IN (SELECT id FROM companies WHERE archived_at='')
                 AND (? IS NULL OR company_id=?) ORDER BY company_id LIMIT 1''',
                 (u['id'],u['restricted_company_id'],u['restricted_company_id']))
             if not m and not u['can_create_company']:
@@ -618,8 +674,8 @@ def create_app(data_dir=None):
                     raise HTTPException(409,'Benutzer hat bereits ein Geschäft')
                 if check_password(password_new,fresh['password_hash']):
                     raise ValueError('Bitte ein eigenes, neues Passwort statt des Startpassworts wählen.')
-                cols=tuple(profile)+('default_due_days',)
-                values=list(profile.values())+[due]
+                cols=('id',)+tuple(profile)+('default_due_days',)
+                values=[next_company_id(con)]+list(profile.values())+[due]
                 placeholders=','.join('?' for _ in cols)
                 con.execute('INSERT INTO companies('+','.join(cols)+') VALUES('+placeholders+')',values)
                 cid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -662,7 +718,7 @@ def create_app(data_dir=None):
             raise HTTPException(400,'Ungueltige Geschaeftsauswahl')
         with transaction(db_path) as con:
             if not one(con,'''SELECT 1 FROM memberships WHERE company_id=? AND user_id=?
-                AND (? IS NULL OR company_id=?)''',
+                AND company_id IN (SELECT id FROM companies WHERE archived_at='') AND (? IS NULL OR company_id=?)''',
                 (cid,user['id'],user['restricted_company_id'],user['restricted_company_id'])):
                 raise HTTPException(403,'Kein Zugang zu diesem Geschaeft')
         request.session['cid']=cid
@@ -761,18 +817,64 @@ def create_app(data_dir=None):
         if not name:
             notify(request,'Firmenname fehlt','error');return redirect('/companies/new')
         with transaction(db_path,True) as con:
-            con.execute('INSERT INTO companies(name) VALUES(?)',(name,))
+            con.execute('INSERT INTO companies(id,name) VALUES(?,?)',(next_company_id(con),name))
             cid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(?,?,'admin')",(cid,user['id']))
             audit(con,cid,user['id'],'Firma erstellt',name)
         request.session['cid']=cid
         return redirect('/settings')
 
+    @app.get('/companies/manage')
+    async def company_manage(request:Request):
+        user,co=current(request,'admin')
+        if not user['is_superadmin']: raise HTTPException(403)
+        with transaction(db_path) as con:
+            rows=[dict(r) for r in allrows(con,"SELECT c.id,c.name,c.archived_at FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? AND m.role='admin' ORDER BY c.name",(user['id'],))]
+            for r in rows:
+                r['has_data']=any(one(con,f'SELECT 1 FROM {t} WHERE company_id=? LIMIT 1',(r['id'],)) for t in ('invoices','customers','items','bank_transactions','inventory_snapshots','suppliers','winoffice_sources'))
+        return view(request,'company_manage.html',businesses=rows)
+
+    @app.post('/companies/{cid}/manage')
+    async def company_manage_action(request:Request,cid:int):
+        user,co=current(request,'admin'); data=await form(request)
+        if not user['is_superadmin']: raise HTTPException(403)
+        action=str(data.get('action',''))
+        if action not in ('archive','restore','delete'): raise HTTPException(400)
+        try:
+            with transaction(db_path,True) as con:
+                target=one(con,"SELECT c.* FROM companies c JOIN memberships m ON c.id=m.company_id WHERE c.id=? AND m.user_id=? AND m.role='admin'",(cid,user['id']))
+                if not target: raise HTTPException(404)
+                if action=='restore':
+                    con.execute("UPDATE companies SET archived_at='' WHERE id=?",(cid,))
+                else:
+                    if str(data.get('confirm_name',''))!=target['name']: raise ValueError('Bitte den exakten Geschäftsnamen eingeben.')
+                    alternatives=[r for r in permitted_companies(con,user) if r['id']!=cid and r['role']=='admin']
+                    if not alternatives: raise ValueError('Mindestens ein aktives administrierbares Geschäft muss bestehen bleiben.')
+                    if action=='delete':
+                        if any(one(con,f'SELECT 1 FROM {t} WHERE company_id=? LIMIT 1',(cid,)) for t in ('invoices','customers','items','bank_transactions','inventory_snapshots','suppliers','winoffice_sources')):
+                            raise ValueError('Geschäft enthält Daten. Bitte archivieren statt endgültig löschen.')
+                        if one(con,'SELECT 1 FROM memberships WHERE company_id=? AND user_id!=?',(cid,user['id'])) or one(con,'SELECT 1 FROM users WHERE restricted_company_id=? OR invited_from_company_id=?',(cid,cid)):
+                            raise ValueError('Weitere Benutzer sind zugeordnet. Bitte zuerst Zugriffe klären oder archivieren.')
+                        # Preserve the configuration in the installation backup; files are retained locally.
+                        backup=root/'backups'/('vor-geschaeft-loeschen-'+uuid.uuid4().hex+'.sqlite3')
+                        fd=os.open(backup,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
+                        src=db_connect(db_path);dst=sqlite3.connect(backup)
+                        try: src.backup(dst)
+                        finally: src.close();dst.close()
+                        con.execute('DELETE FROM companies WHERE id=?',(cid,))
+                    else:
+                        con.execute('UPDATE companies SET archived_at=CURRENT_TIMESTAMP WHERE id=?',(cid,))
+                    if co['id']==cid: request.session['cid']=alternatives[0]['id']
+                audit(con,request.session.get('cid',co['id']),user['id'],'Geschäft '+action,target['name'])
+            notify(request,{'archive':'Geschäft archiviert und aus der Auswahl entfernt.','restore':'Geschäft wieder aktiviert.','delete':'Leeres Geschäft gelöscht. Lokale Sicherung erstellt.'}[action])
+        except (ValueError,sqlite3.Error,OSError) as exc: notify(request,str(exc),'error')
+        return redirect('/companies/manage')
+
     def admin_companies(con, user):
         """Nur die vom aktuellen Benutzer verwaltbaren Geschaefte anbieten."""
         return [dict(x) for x in allrows(con, '''SELECT c.id,c.name FROM companies c
             JOIN memberships m ON m.company_id=c.id
-            WHERE m.user_id=? AND m.role='admin'
+            WHERE m.user_id=? AND m.role='admin' AND c.archived_at=''
               AND (? IS NULL OR c.id=?) ORDER BY c.name''',
             (user['id'],user['restricted_company_id'],user['restricted_company_id']))]
 
@@ -1688,6 +1790,13 @@ def create_app(data_dir=None):
             raise HTTPException(404)
         return FileResponse(path, media_type='image/png', headers={'Cache-Control':'no-store'})
 
+    @app.get('/media/template-logo')
+    async def template_logo_media(request:Request):
+        user,co=current(request)
+        path=layout_logo_path(root,co)
+        if not path: raise HTTPException(404)
+        return FileResponse(path,media_type='image/png' if path.suffix.lower()=='.png' else 'image/jpeg',headers={'Cache-Control':'no-store, private'})
+
     @app.get('/media/logo')
     async def logo_media(request:Request):
         user,co=current(request)
@@ -1850,10 +1959,14 @@ def create_app(data_dir=None):
         rid=int(data.get('id') or 0)
         try:
             with transaction(db_path) as con:
+                old=None
+                if data.get('company_id') is not None and str(data.get('company_id'))!=str(co['id']):
+                    raise ValueError('Geschäft gewechselt. Bitte Seite neu laden.')
                 if rid:
                     old=fetch(con,'invoices',co['id'],rid)
                     if old['status']!='draft' or old['kind']!=kind:
                         raise ValueError('Nur bearbeitbare Entwuerfe duerfen angezeigt werden.')
+                design,_=resolve_invoice_layout(con,co,data.get('layout_selection'),old)
                 if str(data.get('new_customer_name') or '').strip():
                     cust={field:str(data.get('new_customer_'+field,'')).strip() for field in
                           ('name','email','street','building','zip','city','country')}
@@ -1881,12 +1994,12 @@ def create_app(data_dir=None):
                      'notes':str(data.get('notes',''))[:3000],
                      'subtotal':result['subtotal'],'tax_total':result['tax_total'],
                      'total':result['total'],'tax_breakdown':json.dumps(result['tax_breakdown'])}
-            company=dict(co)
+            company={**co,**design}
             # In der vollständigen Entwurfsvorschau ist der QR-Code absichtlich nicht zahlbar.
             full_preview=data.get('_full_preview')=='1'
             if not full_preview: company['iban']=''
             invoice['id']=rid or 0
-            doc_logo = document_logo_path(root, company)
+            doc_logo = layout_logo_path(root, company)
             company['logo_path'] = str(doc_logo) if doc_logo else ''
             company['designer_asset_root']=str(root/'uploads'/'designs'/str(co['id']))
             pdf,_=make_pdf(invoice,company,cust,result['lines'],preview=True,force_preview_label=full_preview,preview_qr=full_preview)
@@ -1916,7 +2029,7 @@ def create_app(data_dir=None):
                 iid=write_invoice(con,co['id'],data,kind,co,existing,user['id'],silent=True)
                 record=fetch(con,'invoices',co['id'],iid)
             return {'id':iid,'number':record['number'],'customer_id':record['customer_id'],
-                    'status':'draft','saved_at':datetime.now().strftime('%H:%M:%S')}
+                    'status':'draft','layout_name':record['layout_name'],'saved_at':datetime.now().strftime('%H:%M:%S')}
         except (ValueError,OverflowError,sqlite3.IntegrityError) as exc:
             raise HTTPException(422,str(exc)) from exc
 
@@ -1951,7 +2064,9 @@ def create_app(data_dir=None):
                 'number','invoice_date','service_date','due_date','currency','subject','notes','discount',
                 'new_customer_name','new_customer_email','new_customer_street',
                 'new_customer_building','new_customer_zip','new_customer_city','new_customer_country','new_customer_payment_days')}
-            invoice.update(id=rid or None,kind=kind,customer_id=str(data.get('customer_id','')))
+            invoice.update(id=rid or None,kind=kind,customer_id=str(data.get('customer_id','')),layout_selection=str(data.get('layout_selection','')))
+            if rid and invoice['layout_selection']=='saved':
+                invoice['layout_snapshot']=state.get('layout_snapshot','');invoice['layout_name']=state.get('layout_name','')
             columns=('description','qty','unit','price','tax_rate','tax_mode','discount','item_id')
             groups={k:data.getlist(k+'[]') for k in columns}
             line_count=min(150,max((len(a) for a in groups.values()),default=0))
@@ -2184,8 +2299,8 @@ def create_app(data_dir=None):
                     customer=json.loads(inv['customer_snapshot'])
                 else:
                     customer=customer_snapshot(con,co['id'],inv['customer_id'])
-                comp=dict(co)
-                doc_logo = document_logo_path(root, comp)
+                comp=json.loads(inv['company_snapshot']) if inv.get('company_snapshot') not in (None,'','{}') else invoice_layout_company(co,inv)
+                doc_logo = layout_logo_path(root, comp)
                 comp['logo_path'] = str(doc_logo) if doc_logo else ''
                 pdf_bytes,qr=make_reminder_pdf(inv,comp,customer,reminder_row,balance)
                 con.execute('''INSERT INTO reminders(company_id,invoice_id,level,sent_at,note,balance_at)
@@ -2912,6 +3027,32 @@ def create_app(data_dir=None):
             options[name]=1 if data.get(name) else 0
         return options
 
+    def branding_options(data, co, *, save=False, temporary=None):
+        result={k:co.get(k,DEFAULTS[k]) for k in TEMPLATE_FIELDS if k.startswith('template_sender_') or k=='template_logo_path'}
+        if 'template_sender_mode' in data:
+            mode=str(data.get('template_sender_mode'))
+            if mode not in ('inherit','custom'): raise ValueError('Ungültiger Briefkopfmodus.')
+            result['template_sender_mode']=mode
+        for key in tuple(result):
+            if key.startswith('template_sender_') and key!='template_sender_mode' and key in data:
+                text=str(data.get(key,'')).strip()
+                if len(text)>120 or any(ord(c)<32 for c in text): raise ValueError('Ungültige Absenderangabe.')
+                result[key]=text
+        if result['template_sender_mode']=='custom':
+            if not all(result['template_sender_'+k] for k in ('name','street','zip','city')):
+                raise ValueError('Eigener Briefkopf: Name, Strasse, PLZ und Ort erforderlich.')
+            country=result['template_sender_country'].upper() or 'CH'
+            if not re.fullmatch('[A-Z]{2}',country): raise ValueError('Land: zweistelliger Ländercode erforderlich.')
+            result['template_sender_country']=country
+        if data.get('template_logo_reset'):
+            result['template_logo_path']=''
+        image=uploaded_logo(data.get('template_logo_upload'))
+        if image is not None:
+            path=save_company_logo(root,co['id'],image)
+            if not save and temporary is not None: temporary.append(root/path)
+            result['template_logo_path']=path
+        return result
+
     def named_templates(con, co):
         create_initial(con, co)
         rows = [dict(x) for x in allrows(con,
@@ -2919,7 +3060,10 @@ def create_app(data_dir=None):
             (co['id'],))]
         for row in rows:
             try:
-                row['free_layout'] = bool(json.loads(row.pop('payload')).get('designer_enabled'))
+                payload=json.loads(row.pop('payload'))
+                row['free_layout'] = bool(payload.get('designer_enabled'))
+                row['sender_name']=display_sender({**co,**DEFAULTS,**(snapshot(co) if row['active'] else payload)}).get('name','')
+                row['own_logo']=bool((co if row['active'] else payload).get('template_logo_path'))
             except (ValueError,TypeError,AttributeError):
                 row['free_layout'] = False
             if row['active']:
@@ -2939,7 +3083,7 @@ def create_app(data_dir=None):
         user,co=current(request,'admin')
         with transaction(db_path,True) as con:
             library=named_templates(con,co)
-        return view(request,'template_editor.html',settings=co,library=library)
+        return view(request,'template_editor.html',settings=co,library=library,sender=display_sender(co),document_logo_available=bool(layout_logo_path(root,co)))
 
     @app.post('/templates')
     async def template_save(request:Request):
@@ -2953,6 +3097,9 @@ def create_app(data_dir=None):
         with transaction(db_path,True) as con:
             named_templates(con,co)
             check_template_target(con,co,data)
+            try: options.update(branding_options(data,co,save=True))
+            except ValueError as exc:
+                notify(request,str(exc),'error');return redirect('/templates')
             set_live_company(con,co['id'],options)
             con.execute('UPDATE invoice_templates SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND active=1',
                         (as_json(options),co['id']))
@@ -2977,6 +3124,7 @@ def create_app(data_dir=None):
                 if one(con,'SELECT COUNT(*) n FROM invoice_templates WHERE company_id=?',
                        (co['id'],))['n'] >= 20:
                     raise ValueError('Maximal 20 Vorlagen pro Geschaeft. Bitte eine ungenutzte entfernen.')
+                options.update(branding_options(data,co,save=True))
                 con.execute('UPDATE invoice_templates SET active=0 WHERE company_id=?',(co['id'],))
                 con.execute('INSERT INTO invoice_templates(company_id,name,payload,active) VALUES(?,?,?,1)',
                             (co['id'],name,as_json(options)))
@@ -2986,6 +3134,23 @@ def create_app(data_dir=None):
             notify(request,str(exc),'error')
             return redirect('/templates')
         notify(request,'Neue Vorlage "'+name+'" gespeichert und aktiviert.')
+        return redirect('/templates')
+
+    @app.post('/templates/presets')
+    async def template_presets(request:Request):
+        user,co=current(request,'admin'); data=await form(request)
+        with transaction(db_path,True) as con:
+            named_templates(con,co);check_template_target(con,co,data)
+            presets=[('Geschäftlich – Blau','modern','#2563eb','standard','normal','lines'),('Elegant – Petrol','modern','#0f766e','mirrored','spacious','zebra'),('Schlicht – Anthrazit','minimal','#334155','standard','compact','clean')]
+            created=0
+            for name,style,accent,header,density,table in presets:
+                if one(con,'SELECT id FROM invoice_templates WHERE company_id=? AND name=? COLLATE NOCASE',(co['id'],name)): continue
+                if one(con,'SELECT COUNT(*) n FROM invoice_templates WHERE company_id=?',(co['id'],))['n']>=20: break
+                options={**snapshot(co),'designer_enabled':0,'designer_layout':'','template_style':style,'template_accent':accent,'template_header_layout':header,'template_density':density,'template_table_style':table}
+                con.execute('INSERT INTO invoice_templates(company_id,name,payload,active) VALUES(?,?,?,0)',(co['id'],name,as_json(options)))
+                created+=1
+            audit(con,co['id'],user['id'],'Vorlagen angelegt',str(created))
+        notify(request,f'{created} zusätzliche Layouts angelegt. Aktive Vorlage unverändert.')
         return redirect('/templates')
 
     @app.post('/templates/activate')
@@ -2998,12 +3163,15 @@ def create_app(data_dir=None):
             raise HTTPException(422,'Ungueltige Vorlagen-ID') from exc
         with transaction(db_path,True) as con:
             named_templates(con,co)
+            check_template_target(con,co,data)
             found=one(con,'SELECT * FROM invoice_templates WHERE id=? AND company_id=?',
                       (template_id,co['id']))
             if found is None:
                 raise HTTPException(404,'Vorlage nicht vorhanden')
             try:
-                options=parse_template_options(json.loads(found['payload']))
+                stored=json.loads(found['payload'])
+                options=parse_template_options(stored)
+                options.update({k:stored.get(k,DEFAULTS[k]) for k in TEMPLATE_FIELDS if k.startswith('template_sender_') or k=='template_logo_path'})
             except (ValueError,TypeError,KeyError,json.JSONDecodeError) as exc:
                 raise HTTPException(422,'Vorlage ist beschaedigt') from exc
             con.execute('UPDATE invoice_templates SET active=0 WHERE company_id=?',(co['id'],))
@@ -3012,7 +3180,7 @@ def create_app(data_dir=None):
             set_live_company(con,co['id'],options)
             audit(con,co['id'],user['id'],'Vorlage aktiviert',found['name'])
         notify(request,'Vorlage "'+found['name']+'" aktiviert.')
-        return redirect('/templates')
+        return redirect('/templates/designer' if data.get('return_to')=='designer' else '/templates')
 
     @app.post('/templates/rename')
     async def template_rename(request:Request):
@@ -3074,7 +3242,7 @@ def create_app(data_dir=None):
         if overrides:
             template.update(overrides)
         template['iban']=''  # Nie einen zahlbaren QR-Code aus einem Musterdokument erzeugen.
-        doc_logo = document_logo_path(root, template)
+        doc_logo = layout_logo_path(root, template)
         template['logo_path'] = str(doc_logo) if doc_logo else ''
         template['designer_asset_root']=str(root/'uploads'/'designs'/str(co['id']))
         sample_customer={'name':'Musterkunde AG','street':'Musterstrasse','building':'8',
@@ -3105,11 +3273,15 @@ def create_app(data_dir=None):
     async def template_live_pdf_preview(request:Request):
         user,co=current(request,'admin')
         data=await form(request)  # CSRF geschuetzt; keine DB-Aenderung.
+        temporary=[]
         try:
             options=parse_template_options(data)
+            options.update(branding_options(data,co,temporary=temporary))
+            return render_template_pdf(co,options,kind=str(data.get('_preview_kind','invoice')))
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
-        return render_template_pdf(co,options,kind=str(data.get('_preview_kind','invoice')))
+        finally:
+            for path in temporary: path.unlink(missing_ok=True)
 
     @app.get('/templates/designer')
     async def free_designer(request:Request):
@@ -3119,7 +3291,7 @@ def create_app(data_dir=None):
             library=named_templates(con,co)
         active_template=next((r for r in library if r['active']),None)
         return view(request,'designer.html',settings=co,layout=layout,active_template=active_template,
-                    layout_json=json.dumps(layout,ensure_ascii=False))
+                    layout_json=json.dumps(layout,ensure_ascii=False),library=library,sender=display_sender(co),document_logo_available=bool(layout_logo_path(root,co)))
 
     def read_designer_form(data):
         layout=dumps_layout(data.get('designer_layout',''))
@@ -3130,12 +3302,16 @@ def create_app(data_dir=None):
     async def designer_preview(request:Request):
         user,co=current(request,'admin')
         data=await form(request)
+        temporary=[]
         try:
             layout, _ = read_designer_form(data)
+            options={'designer_layout':layout,'designer_enabled':1,**branding_options(data,co,temporary=temporary)}
+            if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
+            return render_template_pdf(co,options,kind=str(data.get('_preview_kind','invoice')))
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
-        return render_template_pdf(co,{'designer_layout':layout,'designer_enabled':1},
-                                   kind=str(data.get('_preview_kind','invoice')))
+        finally:
+            for path in temporary: path.unlink(missing_ok=True)
 
     @app.post('/templates/designer/save')
     async def designer_save(request:Request):
@@ -3156,10 +3332,14 @@ def create_app(data_dir=None):
                         raise ValueError('Eine Vorlage mit diesem Namen existiert bereits.')
                     if one(con,'SELECT COUNT(*) n FROM invoice_templates WHERE company_id=?',(co['id'],))['n']>=20:
                         raise ValueError('Maximal 20 Vorlagen pro Geschaeft.')
+                    options.update(branding_options(data,co,save=True))
+                    if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
                     con.execute('UPDATE invoice_templates SET active=0 WHERE company_id=?',(co['id'],))
                     con.execute('INSERT INTO invoice_templates(company_id,name,payload,active) VALUES(?,?,?,1)',
                                 (co['id'],name,as_json(options)))
                 else:
+                    options.update(branding_options(data,co,save=True))
+                    if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
                     con.execute('UPDATE invoice_templates SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND active=1',
                                 (as_json(options),co['id']))
                 set_live_company(con,co['id'],options)

@@ -659,6 +659,14 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       }
       clearLocalDraft(oldKey);
       if(revision===autosaveVersion){
+        const layoutSelect=document.getElementById('invoice-layout');
+        if(layoutSelect && result.layout_name){
+          const old=layoutSelect.selectedOptions[0];
+          let saved=[...layoutSelect.options].find(o=>o.value==='saved');
+          if(!saved){saved=new Option('', 'saved');layoutSelect.prepend(saved);}
+          saved.textContent='Gespeichertes Layout: '+result.layout_name;
+          saved.dataset.notes=old?.dataset.notes||'';layoutSelect.value='saved';
+        }
         changed=false;
         clearLocalDraft();
         feedback('');
@@ -712,6 +720,16 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     }
   });
   if (newCustomerName.value.trim()) {newCustomer.hidden=false;toggleCustomer.setAttribute('aria-expanded','true');toggleCustomer.textContent='Kundenerfassung schliessen';}
+  const layoutSelect=document.getElementById('invoice-layout');
+  if(layoutSelect){
+    let previousNotes=layoutSelect.selectedOptions[0]?.dataset.notes||'';
+    layoutSelect.addEventListener('change',()=>{
+      const notes=document.getElementById('invoice-notes');
+      const next=layoutSelect.selectedOptions[0]?.dataset.notes||'';
+      if(form.dataset.kind==='invoice' && notes && notes.value===previousNotes && layoutSelect.value!=='saved')notes.value=next;
+      previousNotes=next;
+    });
+  }
   renderCustomerSummary();
   renderDueHint();
   recalc();

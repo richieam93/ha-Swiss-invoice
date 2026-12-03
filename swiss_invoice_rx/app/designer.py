@@ -16,6 +16,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from .billing import money, discount_details, discount_adjustment
 from .pdf import MM, INK, MUTED, col, party_lines
+from .template_library import display_sender
 
 PAGE_W, PAGE_H = 210, 297
 ALLOWED = {'logo','sender','recipient','title','number','dates','subject',
@@ -238,7 +239,8 @@ def _draw_element(c,b,inv,co,cust,page,preview):
         c.rect(b['x']*MM, A4[1]-(b['y']+b['h'])*MM,b['w']*MM,b['h']*MM,fill=1,stroke=0)
         c.restoreState();return
     if kind=='sender':
-        text='\n'.join(party_lines(co)+[v for v in [co.get('email',''),co.get('phone','')] if v])
+        sender=display_sender(co)
+        text='\n'.join(party_lines(sender)+[v for v in [sender.get('email',''),sender.get('phone','')] if v])
     elif kind=='recipient':
         text='\n'.join(party_lines(cust)+([cust['email']] if co.get('template_show_customer_email') and cust.get('email') else []))
     elif kind=='title':

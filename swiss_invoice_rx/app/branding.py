@@ -115,3 +115,10 @@ def document_logo_path(root, company):
         if path.is_relative_to(base) and path.is_file() and path.suffix.lower() in ('.png', '.jpg', '.jpeg'):
             return path
     return None
+
+
+def layout_logo_path(root, company):
+    if company and company.get('template_logo_path'):
+        # No fallback to another logo for an explicitly selected image.
+        return document_logo_path(root, {**company,'logo_path':company['template_logo_path'],'app_logo_path':''})
+    return document_logo_path(root, company)

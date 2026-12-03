@@ -67,5 +67,5 @@ class ActionsTests(unittest.TestCase):
         self.assertEqual(self.client.post('/items/1/stock/reset',data={'_csrf':token,'company_id':'2','expected_stock':'24','confirm':'1'}).status_code,404)
     def test_invoice_filter_present(self):
         html=self.client.get('/invoices/new').text
-        for value in ['id="item-category-filter"','item_search.js?v=2123','Elektroartikel E','Filterartikel F']:
+        for value in ['id="item-category-filter"','item_search.js?v=2126','Elektroartikel E','Filterartikel F']:
             self.assertIn(value,html)
