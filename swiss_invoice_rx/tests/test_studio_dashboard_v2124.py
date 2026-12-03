@@ -23,8 +23,9 @@ class StudioDashboardTests(unittest.TestCase):
         data={'_csrf':self.csrf('/templates/designer'),'designer_layout':dumps_layout(layout),'designer_enabled':'1','return_to':'studio','company_id':'1','active_template_id':'1'}
         res=self.c.post('/templates/designer/save',data=data)
         self.assertEqual(res.url.path,'/templates');self.assertIn('Freies A4-Layout',res.text)
-        self.assertRegex(res.text,r'id="studio-pdf-frame"[^>]*src="/templates/preview.pdf"')
-        self.assertIn('id="studio-standard-preview" hidden',res.text)
+        self.assertIn('id="studio-pdf-frame"',res.text)
+        self.assertIn('data-tab="free"',res.text)
+        self.assertIn('id="panel-design" role="tabpanel"',res.text)
         pdf=self.c.get('/templates/preview.pdf?kind=quote');self.assertIn('FREIES TESTLAYOUT',self.text(pdf))
         self.assertEqual(pdf.headers['x-frame-options'],'SAMEORIGIN');self.assertIn("frame-ancestors 'self'",pdf.headers['content-security-policy'])
         self.assertEqual(self.c.get('/templates').headers['x-frame-options'],'DENY')
@@ -32,7 +33,7 @@ class StudioDashboardTests(unittest.TestCase):
             live=con.execute('SELECT designer_layout FROM companies WHERE id=1').fetchone()[0]
             saved=json.loads(con.execute('SELECT payload FROM invoice_templates WHERE active=1').fetchone()[0]);self.assertEqual(saved['designer_layout'],live)
         data={'_csrf':self.csrf(),'designer_layout':dumps_layout(layout),'designer_enabled':'0','company_id':'1','active_template_id':'1'}
-        res=self.c.post('/templates',data=data);self.assertIn('id="studio-real-preview" hidden',res.text)
+        res=self.c.post('/templates',data=data);self.assertIn('data-tab="identity"',res.text)
         self.assertNotIn('FREIES TESTLAYOUT',self.text(self.c.get('/templates/preview.pdf')))
         data['designer_enabled']='1';self.c.post('/templates',data=data)
         self.assertIn('FREIES TESTLAYOUT',self.text(self.c.get('/templates/preview.pdf')))

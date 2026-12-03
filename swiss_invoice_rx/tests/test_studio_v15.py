@@ -79,7 +79,7 @@ class StudioVersion15Tests(unittest.TestCase):
         html=self.client.get('/templates').text
         for control in ('id="template-studio"','id="tpl-density"','id="tpl-header"',
                         'id="tpl-size"','id="tpl-default-notes"','id="studio-undo"',
-                        'formaction="/templates/preview.pdf"'):
+                        'action="/templates/unified/save"'):
             self.assertIn(control,html)
         r=self.client.get('/invoices/new')
         self.assertIn('id="customer-filter"',r.text)

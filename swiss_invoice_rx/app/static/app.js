@@ -149,7 +149,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     if (path.startsWith('/bank')) return 'bank';
     if (path.startsWith('/archive')) return 'archive';
     if (path.startsWith('/reports')) return 'reports';
-    if (path.startsWith('/templates/designer')) return 'designer';
+    if (path.startsWith('/templates/designer')) return 'templates';
     if (path.startsWith('/templates')) return 'templates';
     if (path.startsWith('/qr-test')) return 'qr-test';
     if (path.startsWith('/settings')) return 'settings';

@@ -109,3 +109,18 @@ def add_type(con,cid,name):
 def validate_type(con,cid,kind):
     if kind not in types(con,cid): raise ValueError('Unbekannter Artikeltyp. Bitte zuerst in den Stammdaten erstellen.')
     return kind
+
+
+def delete_type(con,cid,name,replacement='',expected_count=None):
+    available=types(con,cid)
+    if name in BUILTIN_TYPES or name not in available:
+        raise ValueError('Feste oder unbekannte Artikeltypen können nicht gelöscht werden.')
+    count=con.execute('SELECT COUNT(*) FROM items WHERE company_id=? AND kind=?',(cid,name)).fetchone()[0]
+    if expected_count is not None and count!=expected_count:
+        raise ValueError('Artikelzuordnungen wurden verändert. Bitte Seite neu laden.')
+    if count:
+        if replacement==name or replacement not in available:
+            raise ValueError('Bitte zuerst einen Ersatztyp für die zugeordneten Artikel auswählen.')
+        con.execute('UPDATE items SET kind=? WHERE company_id=? AND kind=?',(replacement,cid,name))
+    con.execute('DELETE FROM item_types WHERE company_id=? AND name=?',(cid,name))
+    return count

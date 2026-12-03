@@ -39,7 +39,7 @@ class SidebarNavigation21Tests(unittest.TestCase):
         html = self.client.get('/dashboard').text
         keys = self.link_keys(html)
         expected = ('dashboard search invoices quotes credits recurring customers items inventory '
-                    'receivables bank archive reports templates designer qr-test settings '
+                    'receivables bank archive reports templates qr-test settings '
                     'team activity backup systemcheck help').split()
         self.assertEqual(set(keys), set(expected))
         self.assertEqual(len(keys), len(expected))

@@ -99,9 +99,9 @@ class WebDesignerV18Tests(unittest.TestCase):
 
     def test_ui_assets_visible_after_setup(self):
         response=self.client.get('/templates/designer');self.assertEqual(response.status_code,200)
-        for text in ('id="designer-paper"','id="designer-layout-json"','id="designer-block-list"','id="designer-save-form"','id="designer-pdf-preview"'):
+        for text in ('id="designer-paper"','id="designer-layout-json"','id="designer-block-list"','id="template-studio"','id="studio-pdf"'):
             self.assertIn(text,response.text)
-        self.assertIn('Freier Drag-and-Drop-Designer',self.client.get('/templates').text)
+        self.assertIn('Freier PDF-Designer',self.client.get('/templates').text)
         self.assertEqual(self.client.get('/static/designer.js').status_code,200)
         self.assertEqual(self.client.get('/static/designer.css').status_code,200)
 

@@ -1,4 +1,3 @@
-const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
 'use strict';
 (() => {
   const form = document.getElementById('template-studio');
@@ -7,15 +6,6 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   const $ = id => document.getElementById(id);
   const state = $('studio-state');
   let changed = false;
-  const mode=$('studio-mode'), frame=$('studio-pdf-frame'), refresh=$('studio-refresh-pdf');
-  function syncMode(update=false) {
-    const free=mode.value==='1';
-    $('studio-standard-preview').hidden=free;
-    $('studio-real-preview').hidden=!free;
-    $('studio-free-help').hidden=!free;
-    $('studio-preview-title').textContent=free?'Freies Layout – PDF-Vorschau':'Live-Vorschau';
-    if(free && update) form.requestSubmit(refresh);
-  }
   function render() {
     const senderValue=k=>{const el=form.elements['template_sender_'+k];return form.elements.template_sender_mode?.value==='custom'?(el?.value.trim()||''):(el?.placeholder||'');};
     const sender=$('studio-sender');
@@ -61,20 +51,17 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     if (logo) logo.hidden = !$('tpl-logo').checked || !logo.getAttribute('src');
     $('studio-wordmark').hidden = Boolean(logo && !logo.hidden);
   }
-  function markDirty() {
-    changed = true;
-    state.textContent = 'Noch nicht gespeichert';
-    state.classList.add('is-dirty');
-    render();
-  }
+  function markDirty() {form.dispatchEvent(new Event('layoutchange'));render();}
   const logoInput=form.elements.template_logo_upload;
   const savedLogo=$('studio-logo')?.getAttribute('src');let localLogo=null;
-  logoInput?.addEventListener('change',()=>{const file=logoInput.files?.[0];localLogo=null;const logo=$('studio-logo');if(savedLogo)logo.src=savedLogo;else logo.removeAttribute('src');if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(logoInput.files?.[0]===file){localLogo=reader.result;logo.src=localLogo;render();}};reader.readAsDataURL(file);}render();});
-  form.addEventListener('input', markDirty);
-  form.addEventListener('change', markDirty);
-  // Choosing another preview type does not modify the design itself.
-  $('tpl-preview-kind').addEventListener('change', () => {render();syncMode(true);});
-  mode.addEventListener('change',()=>syncMode(true));
+  const reset=form.elements.template_logo_reset;
+  const base=document.querySelector('meta[name="swiss-invoice-base"]')?.content||'';
+  function syncLogo(){const logo=$('studio-logo');const src=localLogo||(reset.checked?base+'/media/logo':savedLogo);if(src)logo.src=src;else logo.removeAttribute('src');render();}
+  logoInput?.addEventListener('change',()=>{const file=logoInput.files?.[0];localLogo=null;if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(logoInput.files?.[0]===file){localLogo=reader.result;syncLogo();}};reader.readAsDataURL(file);}syncLogo();});
+  reset.addEventListener('change',syncLogo);
+  form.addEventListener('input',render);
+  form.addEventListener('change',render);
+  form.addEventListener('unifiedtab',render);
   const presets = {
     business: { 'tpl-style':'modern','tpl-color':'#2563eb','tpl-header':'standard',
       'tpl-density':'normal','tpl-table':'lines','tpl-body':'9','tpl-size':'26' },
@@ -87,40 +74,11 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     Object.entries(presets[btn.dataset.preset] || {}).forEach(([id,value]) => { $(id).value = value; });
     markDirty();
   }));
-  document.querySelectorAll('form[action$="/templates/activate"]').forEach(item => item.addEventListener('submit', event => {
-    if (changed && !window.confirm('Ungespeicherte Aenderungen verwerfen und Vorlage wechseln?')) {
-      event.preventDefault();
-    }
-  }));
-  document.querySelectorAll('form[data-confirm]').forEach(item => item.addEventListener('submit', event => {
-    if (!window.confirm(item.dataset.confirm)) event.preventDefault();
-  }));
-  form.querySelectorAll('[data-accent]').forEach(btn => {
+  form.querySelectorAll('button[data-accent]').forEach(btn => {
     btn.addEventListener('click', () => {
       $('tpl-color').value = btn.dataset.accent;
       markDirty();
     });
   });
-  $('studio-undo').addEventListener('click', () => {
-    form.reset();
-    localLogo=null;
-    if(savedLogo)$('studio-logo').src=savedLogo;else $('studio-logo').removeAttribute('src');
-    changed = false;
-    state.textContent = 'Gespeichert';
-    state.classList.remove('is-dirty');
-    render();syncMode(true);
-  });
-  form.addEventListener('submit', event => {
-    if (event.submitter?.id === 'studio-save-as' && !$('tpl-name').value.trim()) {
-      event.preventDefault();
-      $('tpl-name').focus();
-      state.textContent = 'Bitte einen Vorlagennamen eingeben';
-      state.classList.add('is-dirty');
-      return;
-    }
-    if (event.submitter?.id === 'studio-save') {
-      changed = false;
-    }
-  });
-  render();syncMode();
+  render();
 })();

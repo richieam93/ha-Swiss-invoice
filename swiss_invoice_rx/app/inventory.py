@@ -31,7 +31,10 @@ def number(value, *, price=False):
 
 
 def type_scope(values, available, default=None):
-    if not values or values==['__default__']: return list(default or ['product'])
+    if not values or values==['__default__']:
+        if default and any(k not in available for k in default):
+            raise ValueError('Ein Artikeltyp der Vorjahresliste wurde gelöscht. Bitte die aktuellen Artikeltypen ausdrücklich auswählen.')
+        return list(default or ['product'])
     if '__all__' in values: return list(available)
     if '__default__' in values: raise ValueError('Bitte Vorjahresauswahl oder konkrete Artikeltypen wählen.')
     if any(k not in available for k in values): raise ValueError('Unbekannter Artikeltyp.')

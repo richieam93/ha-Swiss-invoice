@@ -1,11 +1,11 @@
-const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
 /* Swiss-invoice-RX 1.8: genuine pointer/keyboard A4 editor. No external JS. */
 (() => {
   'use strict';
+  const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
   const root = document.getElementById('layout-designer');
   if (!root) return;
   const $ = id => document.getElementById(id);
-  const paper = $('designer-paper'), layer = $('designer-layer'), form = $('designer-save-form');
+  const paper = $('designer-paper'), layer = $('designer-layer'), form = $('template-studio');
   const taxEnabled = root.dataset.taxRegistered === '1';
   const LABELS = {logo:'Firmenlogo',sender:'Absender',recipient:'Empfänger',title:'Rechnungstitel',number:'Rechnungsnummer',dates:'Datumsangaben',subject:'Betreff',table:'Positionstabelle',totals:taxEnabled?'Total und MWST':'Total',notes:'Bemerkungen',terms:'Zahlungsbedingungen',footer:'Fusszeile',uid:taxEnabled?'UID / MWST':'UID',text:'Eigener Text',line:'Linie',box:'Farbfläche',image:'Eigenes Bild'};
   const REQUIRED = new Set(['sender','recipient','title','number','dates','table','totals']);
@@ -23,6 +23,9 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   }
   function markDirty() {
     dirty=true;
+    $('studio-mode').value='1';
+    form.dispatchEvent(new Event('layoutchange'));
+    $('studio-free-help').hidden=false;
     // Ganzseitige Bilder und randlose Logos duerfen absichtlich hinter anderen Feldern liegen.
     const first=blocks.filter(b=>!['box','line'].includes(b.kind) &&
       !(['logo','image'].includes(b.kind) && (b.x<0 || b.y<0 || b.w>=180 || b.h>=200)));
@@ -56,15 +59,15 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   function entryText(b) {
     const senderValue=k=>{const el=form.elements['template_sender_'+k];return form.elements.template_sender_mode?.value==='custom'?(el?.value.trim()||''):(el?.placeholder||'');};
     const co=senderValue('name')||root.dataset.company||'Mein Geschäft';
-    const texts={logo:'Logo – noch keines hinterlegt',sender:[co,[senderValue('street'),senderValue('building')].filter(Boolean).join(' '),[senderValue('zip'),senderValue('city')].filter(Boolean).join(' '),senderValue('email'),senderValue('phone')].filter(Boolean).join('\n'),recipient:'Musterkunde AG\nMusterstrasse 8\n8000 Zürich',title:root.dataset.title||'Rechnung',number:'Nr. RE-2026-00001',dates:'Datum: 08.11.2026\nFällig: 08.12.2026\nLeistung: 08.11.2026',subject:'Projekt / Betreff',uid:taxEnabled?'UID / MWST: CHE-000.000.000':'UID: CHE-000.000.000',notes:root.dataset.notes||'Besten Dank für Ihren Auftrag.',terms:root.dataset.terms||'Zahlbar innert 30 Tagen.',footer:root.dataset.footer||'Vielen Dank für Ihren Auftrag.',text:b.text||'Doppelklicken und rechts eigenen Text eingeben'};
+    const texts={logo:'Logo – noch keines hinterlegt',sender:[co,[senderValue('street'),senderValue('building')].filter(Boolean).join(' '),[senderValue('zip'),senderValue('city')].filter(Boolean).join(' '),senderValue('email'),senderValue('phone')].filter(Boolean).join('\n'),recipient:'Musterkunde AG\nMusterstrasse 8\n8000 Zürich',title:$('tpl-preview-kind').value==='invoice'?($('tpl-title').value||'Rechnung'):($('tpl-preview-kind').value==='quote'?'Offerte':'Gutschrift'),number:'Nr. RE-2026-00001',dates:'Datum: 08.11.2026\nFällig: 08.12.2026\nLeistung: 08.11.2026',subject:'Projekt / Betreff',uid:taxEnabled?'UID / MWST: CHE-000.000.000':'UID: CHE-000.000.000',notes:$('tpl-default-notes').value||'Besten Dank für Ihren Auftrag.',terms:root.dataset.terms||'Zahlbar innert 30 Tagen.',footer:$('tpl-footer').value||'Vielen Dank für Ihren Auftrag.',text:b.text||'Doppelklicken und rechts eigenen Text eingeben'};
     let val=texts[b.kind]||'';
     if(b.kind==='text')val=val.replaceAll('{kunde}','Musterkunde AG').replaceAll('{nummer}','RE-2026-00001').replaceAll('{firma}',co).replaceAll('{datum}','08.11.2026').replaceAll('{faellig}','08.12.2026').replaceAll('{betrag}','318.90').replaceAll('{waehrung}','CHF');
     return val;
   }
   let localTemplateLogo=null;
   function contentFor(b, host){
-    if(b.kind==='logo' && (root.dataset.logo==='1'||localTemplateLogo)){
-      const img=document.createElement('img');img.alt='Firmenlogo';img.src=localTemplateLogo||SWISS_BASE + '/media/template-logo';img.style.objectFit=b.fit||'contain';host.append(img);
+    if(b.kind==='logo' && $('tpl-logo').checked && (root.dataset.logoAvailable==='1'||localTemplateLogo||form.elements.template_logo_reset.checked)){
+      const img=document.createElement('img');img.alt='Firmenlogo';img.src=localTemplateLogo||(form.elements.template_logo_reset.checked?SWISS_BASE+'/media/logo':root.dataset.logoUrl);img.style.objectFit=b.fit||'contain';host.append(img);
     } else if(b.kind==='image' && /^[a-f0-9]{32}\.jpg$/.test(b.asset||'')){
       const img=document.createElement('img');img.alt='Eigenes Bild';img.src=SWISS_BASE + '/templates/designer/image/'+b.asset;img.style.objectFit=b.fit||'contain';host.append(img);
     } else if(b.kind==='table'){
@@ -214,6 +217,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   layer.addEventListener('pointercancel',pointerEnd);
   layer.addEventListener('dblclick',e=>{const n=e.target.closest('.designer-node');if(n&&byId(n.dataset.id)?.kind==='text'){$('d-text').focus();}});
   document.addEventListener('keydown',e=>{
+    if($('panel-free').hidden)return;
     const textField=['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName);
     if((e.ctrlKey||e.metaKey)&&!textField && e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return;}
     if((e.ctrlKey||e.metaKey)&&!textField&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return;}
@@ -229,27 +233,18 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     const status=$('d-upload-status');if(!file){status.textContent='Bitte zuerst eine Bilddatei auswählen.';return;}
     if(file.size>4*1024*1024){status.textContent='Bild ist zu gross (max. 4 MB).';return;}
     status.textContent='Bild wird geprüft und gespeichert ...';
-    const payload=new FormData();payload.append('_csrf',$('designer-csrf').value);payload.append('image',file);
+    const payload=new FormData();payload.append('_csrf',$('designer-csrf').value);payload.append('image',file);payload.append('company_id',form.elements.company_id.value);
+    form.dataset.uploading='1';$('d-upload').disabled=true;
     try{
       const response=await fetch(SWISS_BASE + '/templates/designer/image',{method:'POST',body:payload});
       if(!response.ok)throw Error('Upload fehlgeschlagen (HTTP '+response.status+').');
       const data=await response.json();if(!/^[a-f0-9]{32}\.jpg$/.test(data.asset))throw Error('Ungültige Bildantwort.');
       checkpoint();b.asset=data.asset;render();markDirty();status.textContent='Bild hochgeladen. Bitte Vorlage speichern.';
-    }catch(err){status.textContent=err.message||'Upload fehlgeschlagen.';}
+    }catch(err){status.textContent=err.message||'Upload fehlgeschlagen.';}finally{delete form.dataset.uploading;$('d-upload').disabled=false;}
   });
-  form.querySelectorAll('[name^=template_sender_]').forEach(el=>el.addEventListener('input',()=>{render();markDirty();}));
-  form.elements.template_logo_upload?.addEventListener('change',()=>{const file=form.elements.template_logo_upload.files?.[0];localTemplateLogo=null;if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(form.elements.template_logo_upload.files?.[0]===file){localTemplateLogo=reader.result;render();}};reader.readAsDataURL(file);}render();markDirty();});
-  form.elements.template_sender_mode?.addEventListener('change',()=>{render();markDirty();});
-  $('designer-enabled').addEventListener('change',markDirty);
-  form.addEventListener('submit',e=>{
-    const saveAs=e.submitter?.id==='designer-save-as';
-    if(saveAs&&!$('designer-template-name').value.trim()){
-      e.preventDefault();$('designer-template-name').focus();$('designer-status').textContent='Bitte zuerst einen Vorlagennamen eingeben.';return;
-    }
-    $('designer-layout-json').value=JSON.stringify({version:1,blocks});
-    if(e.submitter?.id!=='designer-pdf-preview')setClean();
-  });
-  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-  // An unsaved draft can be inspected without enabling the layout. Server previews force visual mode.
+  // Common fields update the A4 canvas without changing the chosen layout mode.
+  form.querySelectorAll('[name^=template_sender_], #tpl-title, #tpl-footer, #tpl-default-notes, #tpl-logo, #tpl-preview-kind, [name=template_logo_reset]').forEach(el=>{el.addEventListener('input',render);el.addEventListener('change',render);});
+  form.elements.template_logo_upload?.addEventListener('change',()=>{const file=form.elements.template_logo_upload.files?.[0];localTemplateLogo=null;if(file&&file.size<=5*1024*1024){$('tpl-logo').checked=true;const reader=new FileReader();reader.onload=()=>{if(form.elements.template_logo_upload.files?.[0]===file){localTemplateLogo=reader.result;render();}};reader.readAsDataURL(file);}render();});
+  form.addEventListener('unifiedtab',render);
   render();
 })();

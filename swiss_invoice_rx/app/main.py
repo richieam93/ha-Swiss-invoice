@@ -129,7 +129,8 @@ def create_app(data_dir=None):
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; connect-src 'self'; frame-ancestors " + ("'self'" if allow_same_origin else "'none'") + "; base-uri 'self'; form-action 'self'")
+            "script-src 'self'; connect-src 'self'; " +
+            ("frame-src 'self' blob:; " if request.url.path in ('/templates','/templates/designer') else "") + "frame-ancestors " + ("'self'" if allow_same_origin else "'none'") + "; base-uri 'self'; form-action 'self'")
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -1525,7 +1526,8 @@ def create_app(data_dir=None):
         user,co=current(request)
         with transaction(db_path) as con:
             suppliers=catalog.supplier_rows(con,co['id']); options=catalog.choices(con,co['id'])
-        return view(request,'item_catalog.html',suppliers=suppliers,options=options)
+            type_counts={r['kind']:r['n'] for r in allrows(con,'SELECT kind, COUNT(*) AS n FROM items WHERE company_id=? GROUP BY kind',(co['id'],))}
+        return view(request,'item_catalog.html',suppliers=suppliers,options=options,type_counts=type_counts)
 
     @app.post('/item-catalog/value')
     async def catalog_value(request:Request):
@@ -1546,6 +1548,20 @@ def create_app(data_dir=None):
             notify(request,'Artikeltyp erstellt.')
         except ValueError as exc: notify(request,str(exc),'error')
         return redirect('/item-catalog')
+
+    @app.post('/item-catalog/type/delete')
+    async def catalog_type_delete(request:Request):
+        user,co=current(request,'editor'); data=await form(request)
+        if str(data.get('company_id'))!=str(co['id']): raise HTTPException(409,'Unternehmen gewechselt. Seite neu laden.')
+        try:
+            if data.get('confirm')!='1': raise ValueError('Löschen muss bestätigt werden.')
+            name=str(data.get('name','')); replacement=str(data.get('replacement',''))
+            with transaction(db_path,True) as con:
+                count=catalog.delete_type(con,co['id'],name,replacement,int(data.get('expected_count','-1')))
+                audit(con,co['id'],user['id'],'Artikeltyp gelöscht',f'{name}; {count} Artikel → {replacement}')
+            notify(request,f'Artikeltyp gelöscht. {count} Artikel neu zugeordnet.' if count else 'Artikeltyp gelöscht.')
+        except ValueError as exc: notify(request,str(exc),'error')
+        return redirect('/item-catalog#article-types')
 
     @app.post('/item-catalog/supplier')
     async def supplier_save(request:Request):
@@ -1761,6 +1777,30 @@ def create_app(data_dir=None):
             con.execute('UPDATE items SET active=0 WHERE id=? AND company_id=?',(rid,co['id']))
         return redirect('/items')
 
+    @app.post('/items/{rid}/delete')
+    async def item_delete(request:Request,rid:int):
+        user,co=current(request,'editor'); data=await form(request)
+        if str(data.get('company_id'))!=str(co['id']): raise HTTPException(409,'Unternehmen gewechselt. Seite neu laden.')
+        target='/items?archived=1' if data.get('archived')=='1' else '/items'
+        try:
+            if data.get('confirm')!='1': raise ValueError('Löschen muss bestätigt werden.')
+            with transaction(db_path,True) as con:
+                item=fetch(con,'items',co['id'],rid)
+                if data.get('expected_sku')!=item['sku'] or data.get('expected_created_at')!=(item['created_at'] or ''):
+                    raise ValueError('Artikel wurde verändert. Bitte Seite neu laden.')
+                if dec(item['stock'])!=0:
+                    raise ValueError('Artikel mit Lagerbestand können nicht endgültig gelöscht werden. Bestand prüfen oder Artikel archivieren.')
+                if (one(con,'SELECT 1 FROM invoice_lines WHERE item_id=? LIMIT 1',(rid,)) or
+                    one(con,'SELECT 1 FROM stock_movements WHERE item_id=? LIMIT 1',(rid,)) or
+                    one(con,'SELECT 1 FROM inventory_lines l JOIN inventory_snapshots s ON s.id=l.snapshot_id WHERE s.company_id=? AND l.sku=? COLLATE NOCASE LIMIT 1',(co['id'],item['sku'])) or
+                    one(con,"SELECT 1 FROM winoffice_sources WHERE company_id=? AND kind='items' AND record_id=? LIMIT 1",(co['id'],rid))):
+                    raise ValueError('Artikel mit Belegen, Lagerhistorie, Inventurlisten oder Importhistorie können nur archiviert werden.')
+                con.execute('DELETE FROM items WHERE company_id=? AND id=?',(co['id'],rid))
+                audit(con,co['id'],user['id'],'Artikel endgültig gelöscht',f'{item["sku"]} / {item["name"]}')
+            notify(request,'Artikel endgültig gelöscht.')
+        except ValueError as exc: notify(request,str(exc),'error')
+        return redirect(target)
+
     @app.get('/media/item/{rid}')
     async def item_media(request:Request,rid:int):
         user,co=current(request)
@@ -1791,8 +1831,13 @@ def create_app(data_dir=None):
         return FileResponse(path, media_type='image/png', headers={'Cache-Control':'no-store'})
 
     @app.get('/media/template-logo')
-    async def template_logo_media(request:Request):
+    async def template_logo_media(request:Request, template_id:int|None=None):
         user,co=current(request)
+        if template_id is not None:
+            with transaction(db_path) as con:
+                row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND id=?',(co['id'],template_id))
+                if not row: raise HTTPException(404)
+                co=template_edit_settings(co,row)
         path=layout_logo_path(root,co)
         if not path: raise HTTPException(404)
         return FileResponse(path,media_type='image/png' if path.suffix.lower()=='.png' else 'image/jpeg',headers={'Cache-Control':'no-store, private'})
@@ -3078,12 +3123,93 @@ def create_app(data_dir=None):
             if not row or str(row['id'])!=str(data.get('active_template_id')):
                 raise HTTPException(409,'Aktive Vorlage gewechselt. Bitte die Vorlagenseite neu laden.')
 
-    @app.get('/templates')
-    async def template_editor(request:Request):
-        user,co=current(request,'admin')
+    def template_edit_settings(co,row):
+        return dict(co) if row['active'] else {**co,**DEFAULTS,**json.loads(row['payload'])}
+
+    def template_revision(co,row):
+        # Content fingerprint also catches legacy writes to the active company.
+        import hashlib
+        payload=as_json(snapshot(template_edit_settings(co,row)))
+        return hashlib.sha256((str(row['id'])+'|'+row['name']+'|'+str(row['active'])+'|'+payload).encode()).hexdigest()
+
+    def editor_page(request,co,template_id=None,tab=None):
         with transaction(db_path,True) as con:
             library=named_templates(con,co)
-        return view(request,'template_editor.html',settings=co,library=library,sender=display_sender(co),document_logo_available=bool(layout_logo_path(root,co)))
+            selected=next((r for r in library if r['id']==template_id),None) if template_id is not None else next(r for r in library if r['active'])
+            if not selected: raise HTTPException(404,'Vorlage nicht vorhanden')
+            row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND id=?',(co['id'],selected['id']))
+            settings=template_edit_settings(co,row)
+            revision=template_revision(co,row)
+        layout=parse_layout(settings.get('designer_layout') or '')
+        return view(request,'template_editor.html',settings=settings,library=library,selected_template=selected,
+                    revision=revision,layout=layout,sender=display_sender(settings),
+                    initial_tab=tab if tab in ('identity','design','free','texts','preview') else ('free' if settings['designer_enabled'] else 'identity'),
+                    document_logo_available=bool(layout_logo_path(root,settings)))
+
+    @app.get('/templates')
+    async def template_editor(request:Request, template_id:int|None=None, tab:str|None=None):
+        user,co=current(request,'admin')
+        return editor_page(request,co,template_id,tab)
+
+    def unified_source(con,co,data):
+        if str(data.get('company_id'))!=str(co['id']):
+            raise HTTPException(409,'Geschäft gewechselt. Bitte Seite neu laden.')
+        try: tid=int(data.get('template_id',''))
+        except (ValueError,TypeError): raise HTTPException(422,'Ungültige Vorlagen-ID')
+        row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND id=?',(co['id'],tid))
+        if not row: raise HTTPException(404,'Vorlage nicht vorhanden')
+        # Read current company within the write transaction, not stale request data.
+        fresh=dict(one(con,'SELECT * FROM companies WHERE id=?',(co['id'],)))
+        if data.get('source_revision')!=template_revision(fresh,row):
+            raise HTTPException(409,'Vorlage wurde inzwischen geändert. Bitte vor dem Speichern neu laden.')
+        return row,template_edit_settings(fresh,row)
+
+    @app.post('/templates/unified/save')
+    async def unified_template_save(request:Request):
+        user,co=current(request,'admin'); data=await form(request)
+        try:
+            name=ensure_named(data.get('template_name'))
+            options=parse_template_options(data)
+            copy=str(data.get('save_as','0'))=='1'
+            with transaction(db_path,True) as con:
+                row,source=unified_source(con,co,data)
+                if one(con,'SELECT id FROM invoice_templates WHERE company_id=? AND name=? COLLATE NOCASE AND id!=?',(co['id'],name,-1 if copy else row['id'])):
+                    raise ValueError('Dieser Vorlagenname ist bereits vergeben.')
+                if copy and one(con,'SELECT COUNT(*) n FROM invoice_templates WHERE company_id=?',(co['id'],))['n']>=20:
+                    raise ValueError('Maximal 20 Vorlagen pro Geschäft.')
+                options.update(branding_options(data,source,save=True))
+                if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
+                make_default=bool(data.get('make_default')) or (not copy and bool(row['active']))
+                if make_default:
+                    con.execute('UPDATE invoice_templates SET active=0 WHERE company_id=?',(co['id'],))
+                if copy:
+                    tid=con.execute('INSERT INTO invoice_templates(company_id,name,payload,active) VALUES(?,?,?,?)',(co['id'],name,as_json(options),int(make_default))).lastrowid
+                else:
+                    tid=row['id']
+                    con.execute('UPDATE invoice_templates SET name=?,payload=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND id=?',(name,as_json(options),int(make_default),co['id'],tid))
+                if make_default: set_live_company(con,co['id'],options)
+                audit(con,co['id'],user['id'],'Vorlage gespeichert',name)
+            notify(request,'Vorlage «'+name+'» gespeichert.')
+            return {'template_id':tid}
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        finally:
+            await data.close()
+
+    @app.post('/templates/unified/preview.pdf')
+    async def unified_template_preview(request:Request):
+        user,co=current(request,'admin'); data=await form(request); temporary=[]
+        try:
+            with transaction(db_path) as con:
+                _,source=unified_source(con,co,data)
+            options=parse_template_options(data)
+            options.update(branding_options(data,source,temporary=temporary))
+            if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
+            return render_template_pdf(source,options,kind=str(data.get('_preview_kind','invoice')))
+        except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+        finally:
+            for path in temporary: path.unlink(missing_ok=True)
+            await data.close()
 
     @app.post('/templates')
     async def template_save(request:Request):
@@ -3216,6 +3342,7 @@ def create_app(data_dir=None):
     async def template_delete(request:Request):
         user,co=current(request,'admin')
         data=await form(request)
+        check_template_target(con=None,co=co,data={'company_id':data.get('company_id')})
         try:
             template_id=int(data.get('template_id',''))
         except (ValueError,TypeError) as exc:
@@ -3284,14 +3411,9 @@ def create_app(data_dir=None):
             for path in temporary: path.unlink(missing_ok=True)
 
     @app.get('/templates/designer')
-    async def free_designer(request:Request):
+    async def free_designer(request:Request,template_id:int|None=None):
         user,co=current(request,'admin')
-        layout=parse_layout(co.get('designer_layout') or '')
-        with transaction(db_path,True) as con:
-            library=named_templates(con,co)
-        active_template=next((r for r in library if r['active']),None)
-        return view(request,'designer.html',settings=co,layout=layout,active_template=active_template,
-                    layout_json=json.dumps(layout,ensure_ascii=False),library=library,sender=display_sender(co),document_logo_available=bool(layout_logo_path(root,co)))
+        return editor_page(request,co,template_id,'free')
 
     def read_designer_form(data):
         layout=dumps_layout(data.get('designer_layout',''))
@@ -3355,6 +3477,8 @@ def create_app(data_dir=None):
     async def designer_image_upload(request:Request):
         user,co=current(request,'admin')
         data=await form(request)
+        if data.get('company_id') is not None and str(data.get('company_id'))!=str(co['id']):
+            raise HTTPException(409,'Geschäft gewechselt. Bitte Seite neu laden.')
         upload=data.get('image')
         if not isinstance(upload,UploadFile) or not upload.filename:
             raise HTTPException(422,'Bitte eine JPG-/PNG-/WEBP-Datei auswaehlen.')
