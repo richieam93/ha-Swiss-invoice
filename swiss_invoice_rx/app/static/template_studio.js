@@ -7,6 +7,15 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   const $ = id => document.getElementById(id);
   const state = $('studio-state');
   let changed = false;
+  const mode=$('studio-mode'), frame=$('studio-pdf-frame'), refresh=$('studio-refresh-pdf');
+  function syncMode(update=false) {
+    const free=mode.value==='1';
+    $('studio-standard-preview').hidden=free;
+    $('studio-real-preview').hidden=!free;
+    $('studio-free-help').hidden=!free;
+    $('studio-preview-title').textContent=free?'Freies Layout – PDF-Vorschau':'Live-Vorschau';
+    if(free && update) form.requestSubmit(refresh);
+  }
   function render() {
     const color = $('tpl-color').value;
     const style = $('tpl-style').value;
@@ -58,7 +67,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   form.addEventListener('input', markDirty);
   form.addEventListener('change', markDirty);
   // Choosing another preview type does not modify the design itself.
-  $('tpl-preview-kind').addEventListener('change', render);
+  $('tpl-preview-kind').addEventListener('change', () => {render();syncMode(true);});
+  mode.addEventListener('change',()=>syncMode(true));
   const presets = {
     business: { 'tpl-style':'modern','tpl-color':'#2563eb','tpl-header':'standard',
       'tpl-density':'normal','tpl-table':'lines','tpl-body':'9','tpl-size':'26' },
@@ -90,7 +100,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     changed = false;
     state.textContent = 'Gespeichert';
     state.classList.remove('is-dirty');
-    render();
+    render();syncMode(true);
   });
   form.addEventListener('submit', event => {
     if (event.submitter?.id === 'studio-save-as' && !$('tpl-name').value.trim()) {
@@ -104,5 +114,5 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       changed = false;
     }
   });
-  render();
+  render();syncMode();
 })();

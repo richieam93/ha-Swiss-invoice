@@ -122,11 +122,14 @@ def create_app(data_dir=None):
             if location.startswith('/') and not location.startswith('//') and not location.startswith(ingress_prefix+'/'):
                 response.headers['Location'] = ingress_prefix + location
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['X-Frame-Options'] = 'SAMEORIGIN' if ingress_mode else 'DENY'
+        sample_frame = (request.url.path == '/invoices/preview.pdf' or
+                        (request.url.path == '/templates/preview.pdf' and response.headers.get('content-type','').startswith('application/pdf')))
+        allow_same_origin = ingress_mode or sample_frame
+        response.headers['X-Frame-Options'] = 'SAMEORIGIN' if allow_same_origin else 'DENY'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; connect-src 'self'; frame-ancestors " + ("'self'" if ingress_mode else "'none'") + "; base-uri 'self'; form-action 'self'")
+            "script-src 'self'; connect-src 'self'; frame-ancestors " + ("'self'" if allow_same_origin else "'none'") + "; base-uri 'self'; form-action 'self'")
         response.headers['Cache-Control'] = 'no-store'
         return response
 
@@ -691,19 +694,40 @@ def create_app(data_dir=None):
             drafts=[dict(x) for x in allrows(con,"""SELECT i.id,i.number,i.kind,i.updated_at,i.subject,c.name AS customer_name
                 FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id AND c.company_id=i.company_id
                 WHERE i.company_id=? AND i.status='draft' ORDER BY i.updated_at DESC,i.id DESC LIMIT 5""",(cid,))]
-            last=[dict(x) for x in allrows(con,'SELECT * FROM invoices WHERE company_id=? ORDER BY id DESC LIMIT 8',(cid,))]
+            last=[dict(x) for x in allrows(con,"""SELECT i.*,c.name AS customer_name FROM invoices i
+                LEFT JOIN customers c ON c.id=i.customer_id AND c.company_id=i.company_id
+                WHERE i.company_id=? ORDER BY i.id DESC LIMIT 8""",(cid,))]
             low=[dict(x) for x in allrows(con,"""SELECT * FROM items WHERE company_id=? AND track_stock=1
                   AND CAST(stock AS REAL)<=CAST(reorder_point AS REAL) AND active=1
                   ORDER BY CAST(stock AS REAL) LIMIT 5""",(cid,))]
             count_cust=one(con,'SELECT COUNT(*) AS n FROM customers WHERE company_id=? AND active=1',(cid,))['n']
             count_items=one(con,'SELECT COUNT(*) AS n FROM items WHERE company_id=? AND active=1',(cid,))['n']
+            low_count=one(con,"SELECT COUNT(*) AS n FROM items WHERE company_id=? AND active=1 AND track_stock=1 AND CAST(stock AS REAL)<=CAST(reorder_point AS REAL)",(cid,))['n']
+            negative_count=one(con,"SELECT COUNT(*) AS n FROM items WHERE company_id=? AND active=1 AND CAST(stock AS REAL)<0",(cid,))['n']
+            inventory_rows=inventory.live_rows(con,cid,'cost')
+            inventory_total=inventory.calculate(inventory_rows)
+            latest_inventory=to_dict(one(con,'SELECT id,title,as_of,finalized_at FROM inventory_snapshots WHERE company_id=? ORDER BY as_of DESC,id DESC LIMIT 1',(cid,)))
+            supplier_count=one(con,'SELECT COUNT(*) AS n FROM suppliers WHERE company_id=?',(cid,))['n']
+            open_quotes=one(con,"SELECT COUNT(*) AS n FROM invoices WHERE company_id=? AND kind='quote' AND status='sent'",(cid,))['n']
             count_pending=one(con,'SELECT COUNT(*) AS n FROM invoices WHERE company_id=? AND status=\'draft\'',(cid,))['n']
             bank_unassigned=one(con,"SELECT COUNT(*) AS n FROM bank_transactions WHERE company_id=? AND status='open'",(cid,))['n']
             recurring_due=one(con,'SELECT COUNT(*) AS n FROM recurrings WHERE company_id=? AND active=1 AND next_date<=?',
                               (cid,date.today().isoformat()))['n']
         open_sum=sum((cents(i['total'])-cents(i['paid_total']) for i in invoices if i['status'] not in ('draft','cancelled') and cents(i['total'])>cents(i['paid_total'])),Decimal('0'))
-        paid_sum=sum((cents(i['paid_total']) for i in invoices),Decimal('0'))
-        overdue=sum(1 for i in invoices if invoice_status(i)=='overdue')
+        paid_sum=sum((cents(i['paid_total']) for i in invoices if i['status'] not in ('draft','cancelled')),Decimal('0'))
+        overdue_rows=[i for i in invoices if invoice_status(i)=='overdue' and cents(i['total'])>cents(i['paid_total'])]
+        overdue=len(overdue_rows)
+        overdue_total=sum((cents(i['total'])-cents(i['paid_total']) for i in overdue_rows),Decimal('0'))
+        month_start=date.today().replace(day=1)
+        months=[]
+        for _ in range(6):
+            months.append(month_start.strftime('%Y-%m'))
+            month_start=(month_start-timedelta(days=1)).replace(day=1)
+        monthly_totals=[{'month':m,'total':sum((cents(i['total']) for i in invoices
+            if i['invoice_date'][:7]==m and i['status'] not in ('draft','cancelled')),Decimal('0'))} for m in reversed(months)]
+        peak=max([abs(r['total']) for r in monthly_totals]+[Decimal('0.01')])
+        for row in monthly_totals:
+            row['height']=int(abs(row['total'])/peak*100)
         for i in last:
             i['display_status']=invoice_status(i)
         setup_warnings = ([c for c in company_checks(co) if c['level'] in ('error','warn')]
@@ -712,10 +736,10 @@ def create_app(data_dir=None):
                     total_open=open_sum,total_paid=paid_sum,overdue=overdue,customer_count=count_cust,
                     selected_currency=currency,bank_unassigned=bank_unassigned,recurring_due=recurring_due,
                     drafts=drafts,setup_warnings=setup_warnings,
-                    item_count=count_items,draft_count=count_pending,
-                    monthly_totals=[{'month':m,'total':sum((cents(i['total']) for i in invoices
-                      if i['invoice_date'][:7]==m and i['status'] not in ('draft','cancelled')),Decimal('0'))}
-                      for m in [(date.today().replace(day=1)-timedelta(days=1)).strftime('%Y-%m'),date.today().strftime('%Y-%m')]])
+                    item_count=count_items,draft_count=count_pending,monthly_totals=monthly_totals,
+                    overdue_total=overdue_total,low_count=low_count,negative_count=negative_count,
+                    inventory_total=inventory_total,inventory_count=len(inventory_rows),latest_inventory=latest_inventory,
+                    supplier_count=supplier_count,open_quotes=open_quotes)
 
     @app.get('/companies/new')
     async def new_company(request:Request):
@@ -1463,7 +1487,7 @@ def create_app(data_dir=None):
                 changed=(quantity-previous if action=='set' else quantity)
                 new=previous+changed
                 if new<min(previous,Decimal(0)) or new>1000000 or not changed:
-                    raise ValueError('Bestand muss sich aendern, darf 1 Mio. nicht uebersteigen und ein Fehlbestand darf nicht groesser werden')
+                    raise ValueError('Resultierender Bestand ungueltig: Bestand muss sich aendern, darf 1 Mio. nicht uebersteigen und ein Fehlbestand darf nicht groesser werden')
                 con.execute('UPDATE items SET stock=? WHERE id=? AND company_id=?',
                             (str(new),rid,co['id']))
                 con.execute('INSERT INTO stock_movements(company_id,item_id,quantity,note) VALUES(?,?,?,?)',
@@ -1473,6 +1497,27 @@ def create_app(data_dir=None):
         except ValueError as exc:
             notify(request,str(exc),'error')
         return redirect(f'/items/{rid}/stock')
+
+    @app.post('/items/{rid}/stock/reset')
+    async def stock_reset(request:Request,rid:int):
+        user,co=current(request,'editor'); data=await form(request)
+        if str(data.get('company_id'))!=str(co['id']):
+            raise HTTPException(409,'Unternehmen gewechselt. Seite neu laden.')
+        try:
+            with transaction(db_path,True) as con:
+                item=fetch(con,'items',co['id'],rid)
+                previous=dec(item['stock'])
+                if data.get('confirm')!='1' or str(data.get('expected_stock'))!=str(item['stock']):
+                    raise ValueError('Bitte aktuellen Bestand prüfen und Rücksetzung bestätigen.')
+                if previous:
+                    con.execute('UPDATE items SET stock=? WHERE id=? AND company_id=?',('0',rid,co['id']))
+                    con.execute('INSERT INTO stock_movements(company_id,item_id,quantity,note) VALUES(?,?,?,?)',
+                                (co['id'],rid,str(-previous),'Manuell: Bestand auf null gesetzt'))
+                    audit(con,co['id'],user['id'],'Bestand auf null gesetzt',f'{item["sku"]}: {previous} -> 0')
+            notify(request,'Bestand auf 0 gesetzt. Artikel und Preise bleiben erhalten.')
+        except ValueError as exc:
+            notify(request,str(exc),'error')
+        return redirect('/items' if data.get('return_to')=='items' else f'/items/{rid}/stock')
 
     @app.get('/items/{rid}/edit')
     async def item_edit(request:Request,rid:int):
@@ -1821,12 +1866,14 @@ def create_app(data_dir=None):
                      'subtotal':result['subtotal'],'tax_total':result['tax_total'],
                      'total':result['total'],'tax_breakdown':json.dumps(result['tax_breakdown'])}
             company=dict(co)
-            # Nicht versandfaehig: bewusst kein bezahlbarer QR-Zahlteil vor Freigabe.
-            company['iban']=''
+            # In der vollständigen Entwurfsvorschau ist der QR-Code absichtlich nicht zahlbar.
+            full_preview=data.get('_full_preview')=='1'
+            if not full_preview: company['iban']=''
+            invoice['id']=rid or 0
             doc_logo = document_logo_path(root, company)
             company['logo_path'] = str(doc_logo) if doc_logo else ''
             company['designer_asset_root']=str(root/'uploads'/'designs'/str(co['id']))
-            pdf,_=make_pdf(invoice,company,cust,result['lines'],preview=True)
+            pdf,_=make_pdf(invoice,company,cust,result['lines'],preview=True,force_preview_label=full_preview,preview_qr=full_preview)
             return Response(pdf,media_type='application/pdf',headers={
                 'Content-Disposition':'inline; filename="RECHNUNG_VORSCHAU.pdf"'})
         except (ValueError,OverflowError,TypeError) as exc:
@@ -2851,9 +2898,25 @@ def create_app(data_dir=None):
 
     def named_templates(con, co):
         create_initial(con, co)
-        return [dict(x) for x in allrows(con,
-            'SELECT id,name,active,updated_at FROM invoice_templates WHERE company_id=? ORDER BY active DESC, name COLLATE NOCASE',
+        rows = [dict(x) for x in allrows(con,
+            'SELECT id,name,active,updated_at,payload FROM invoice_templates WHERE company_id=? ORDER BY active DESC, name COLLATE NOCASE',
             (co['id'],))]
+        for row in rows:
+            try:
+                row['free_layout'] = bool(json.loads(row.pop('payload')).get('designer_enabled'))
+            except (ValueError,TypeError,AttributeError):
+                row['free_layout'] = False
+            if row['active']:
+                row['free_layout'] = bool(co.get('designer_enabled'))
+        return rows
+
+    def check_template_target(con, co, data):
+        if data.get('company_id') is not None and str(data.get('company_id'))!=str(co['id']):
+            raise HTTPException(409,'Geschäft gewechselt. Bitte die Vorlagenseite neu laden.')
+        if data.get('active_template_id') is not None:
+            row=one(con,'SELECT id FROM invoice_templates WHERE company_id=? AND active=1',(co['id'],))
+            if not row or str(row['id'])!=str(data.get('active_template_id')):
+                raise HTTPException(409,'Aktive Vorlage gewechselt. Bitte die Vorlagenseite neu laden.')
 
     @app.get('/templates')
     async def template_editor(request:Request):
@@ -2873,6 +2936,7 @@ def create_app(data_dir=None):
             return redirect('/templates')
         with transaction(db_path,True) as con:
             named_templates(con,co)
+            check_template_target(con,co,data)
             set_live_company(con,co['id'],options)
             con.execute('UPDATE invoice_templates SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND active=1',
                         (as_json(options),co['id']))
@@ -2890,6 +2954,7 @@ def create_app(data_dir=None):
             name=ensure_named(data.get('template_name'))
             with transaction(db_path,True) as con:
                 named_templates(con,co)
+                check_template_target(con,co,data)
                 if one(con,'SELECT id FROM invoice_templates WHERE company_id=? AND name=? COLLATE NOCASE',
                        (co['id'],name)):
                     raise ValueError('Dieser Vorlagenname ist bereits vergeben.')
@@ -3034,7 +3099,10 @@ def create_app(data_dir=None):
     async def free_designer(request:Request):
         user,co=current(request,'admin')
         layout=parse_layout(co.get('designer_layout') or '')
-        return view(request,'designer.html',settings=co,layout=layout,
+        with transaction(db_path,True) as con:
+            library=named_templates(con,co)
+        active_template=next((r for r in library if r['active']),None)
+        return view(request,'designer.html',settings=co,layout=layout,active_template=active_template,
                     layout_json=json.dumps(layout,ensure_ascii=False))
 
     def read_designer_form(data):
@@ -3063,6 +3131,7 @@ def create_app(data_dir=None):
             name=ensure_named(data.get('template_name')) if save_as else ''
             with transaction(db_path,True) as con:
                 named_templates(con,co)
+                check_template_target(con,co,data)
                 current_settings=dict(co)
                 current_settings.update({'designer_layout':layout,'designer_enabled':enabled})
                 options=snapshot(current_settings)
@@ -3083,8 +3152,8 @@ def create_app(data_dir=None):
         except ValueError as exc:
             notify(request,str(exc),'error')
             return redirect('/templates/designer')
-        notify(request,'A4-Layout gespeichert.' + (' Die neue Vorlage ist aktiv.' if save_as else ''))
-        return redirect('/templates/designer')
+        notify(request,'A4-Layout gespeichert. '+('Freies PDF-Layout ist aktiv.' if enabled else 'Standardlayout ist aktiv; freies Layout bleibt gespeichert.'))
+        return redirect('/templates' if data.get('return_to')=='studio' else '/templates/designer')
 
     @app.post('/templates/designer/image')
     async def designer_image_upload(request:Request):

@@ -344,7 +344,7 @@ def qr_payment_page(c, inv, company, customer, qr, preview=False):
     c.setDash()
     txt(c, M, H-70, 'Zahlteil und Empfangsschein', 17, '#334155', True)
     txt(c, M, H-91, f"Rechnung {inv['number']}", 10, MUTED)
-    txt(c, M, H-110, 'Zum Bezahlen den Swiss QR-Code mit Ihrer Banking-App scannen.', 9, MUTED)
+    txt(c, M, H-110, 'Vorschau: QR-Code ist nicht zahlbar.' if qr.get('preview_only') else 'Zum Bezahlen den Swiss QR-Code mit Ihrer Banking-App scannen.', 9, MUTED)
     if preview:
         txt(c, M, H-137, 'ENTWURF - NICHT VERSENDEN', 13, '#b91c1c', True)
 
@@ -369,9 +369,11 @@ def qr_payment_page(c, inv, company, customer, qr, preview=False):
     # Zahlteil, 148 x 105 mm
     px = 67*MM
     txt(c, px, top, 'Zahlteil', 11, INK, True)
-    qr_img = qr_image(qr['payload'])
+    qr_img = qr_image('ENTWURF - NICHT ZAHLBAR' if qr.get('preview_only') else qr['payload'])
     # 46x46 mm ohne quiet zone, zusaetzlich rundum weiss. QR mittig auf der linken Seite.
     c.drawImage(ImageReader(qr_img), px, 37*MM, 46*MM, 46*MM)
+    if qr.get('preview_only'):
+        txt(c, px, 32*MM, 'NICHT ZAHLBAR', 8, '#b91c1c', True)
     txt(c, px, 22*MM, 'Währung', 8, INK, True)
     txt(c, px, 16*MM, inv['currency'], 11, INK, True)
     txt(c, px+25*MM, 22*MM, 'Betrag', 8, INK, True)
@@ -391,7 +393,7 @@ def qr_payment_page(c, inv, company, customer, qr, preview=False):
     c.showPage()
 
 
-def make_pdf(inv, company, customer, lines, preview=False, force_preview_label=False):
+def make_pdf(inv, company, customer, lines, preview=False, force_preview_label=False, preview_qr=False):
     """Returns (PDF bytes, QR metadata or None); raises on malformed configured QR."""
     company = dict(company)
     customer = dict(customer)
@@ -409,11 +411,26 @@ def make_pdf(inv, company, customer, lines, preview=False, force_preview_label=F
     else:
         invoice_pages(c, inv, company, customer, lines, preview=marked_preview)
     qr = None
-    if inv['kind'] == 'invoice' and cents(inv['total']) > 0 and company.get('iban'):
-        qr = build_payload(company, customer, inv['total'], inv['currency'],
-                           f"{company.get('id', 1):05d}{inv.get('id', 1):012d}",
-                           inv['number'])
-        qr_payment_page(c, inv, company, customer, qr, preview=marked_preview)
+    if inv['kind'] == 'invoice' and cents(inv['total']) > 0:
+        if company.get('iban'):
+            try:
+                qr = build_payload(company, customer, inv['total'], inv['currency'],
+                                   f"{company.get('id', 1):05d}{inv.get('id', 1):012d}", inv['number'])
+            except ValueError as exc:
+                if not (preview and preview_qr): raise
+                qr_warning = str(exc)
+            if qr:
+                if preview and preview_qr: qr['preview_only']=True
+                qr_payment_page(c, inv, company, customer, qr, preview=marked_preview)
+        else: qr_warning='Keine IBAN in den Firmendaten hinterlegt.'
+        if preview and preview_qr and not qr:
+            txt(c, M, H-70, 'QR-Zahlteil nicht verfügbar', 17, '#b91c1c', True)
+            # ReportLab safe wrapping of the known validation message.
+            from textwrap import wrap
+            for i,line in enumerate(wrap(qr_warning, 85)):
+                txt(c, M, H-98-i*14, line, 10, INK)
+            txt(c, M, H-160, 'ENTWURF - NICHT VERSENDEN', 13, '#b91c1c', True)
+            c.showPage()
     c.save()
     return buf.getvalue(), qr
 

@@ -235,6 +235,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       checkpoint();b.asset=data.asset;render();markDirty();status.textContent='Bild hochgeladen. Bitte Vorlage speichern.';
     }catch(err){status.textContent=err.message||'Upload fehlgeschlagen.';}
   });
+  $('designer-enabled').addEventListener('change',markDirty);
   form.addEventListener('submit',e=>{
     const saveAs=e.submitter?.id==='designer-save-as';
     if(saveAs&&!$('designer-template-name').value.trim()){

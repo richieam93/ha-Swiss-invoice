@@ -230,6 +230,8 @@ def initialize(path):
                       'restricted_company_id': 'INTEGER DEFAULT NULL',
                       'can_create_company': 'INTEGER NOT NULL DEFAULT 0',
                       'invited_from_company_id': 'INTEGER DEFAULT NULL'},
+            'inventory_snapshots': {'previous_id': 'INTEGER', 'default_reduction': "TEXT NOT NULL DEFAULT '0'"},
+            'inventory_lines': {'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
             'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'", **{k: "TEXT NOT NULL DEFAULT ''" for k in ('unit','lagerort','product_group','barcode','manufacturer','internal_note')}},
             'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''" },
