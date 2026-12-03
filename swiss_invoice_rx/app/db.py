@@ -238,9 +238,13 @@ def initialize(path):
             'inventory_lines': {'kind': "TEXT NOT NULL DEFAULT 'product'", 'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
             'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'", **{k: "TEXT NOT NULL DEFAULT ''" for k in ('unit','lagerort','product_group','barcode','manufacturer','internal_note')}},
-            'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''", 'layout_snapshot': "TEXT NOT NULL DEFAULT ''", 'layout_name': "TEXT NOT NULL DEFAULT ''" },
+            'invoice_lines': {'sku': "TEXT NOT NULL DEFAULT ''", 'free_text': "TEXT NOT NULL DEFAULT ''"},
+            'invoices': {'order_number': "TEXT NOT NULL DEFAULT ''", 'removed_at': "TEXT NOT NULL DEFAULT ''", 'subject': "TEXT NOT NULL DEFAULT ''", 'layout_snapshot': "TEXT NOT NULL DEFAULT ''", 'layout_name': "TEXT NOT NULL DEFAULT ''" },
             'companies': {
                 'archived_at': "TEXT NOT NULL DEFAULT ''",
+                'invoice_direct_issue': 'INTEGER NOT NULL DEFAULT 0',
+                'invoice_allow_edit': 'INTEGER NOT NULL DEFAULT 0',
+                'invoice_allow_remove': 'INTEGER NOT NULL DEFAULT 0',
                 'template_logo_path': "TEXT NOT NULL DEFAULT ''",
                 'template_sender_mode': "TEXT NOT NULL DEFAULT 'inherit'",
                 **{'template_sender_'+k: "TEXT NOT NULL DEFAULT ''" for k in ('name','street','building','zip','city','country','email','phone')},
@@ -290,6 +294,7 @@ def initialize(path):
         con.execute('CREATE TABLE IF NOT EXISTS company_id_counter (id INTEGER PRIMARY KEY CHECK(id=1),last_id INTEGER NOT NULL)')
         con.execute('INSERT OR IGNORE INTO company_id_counter VALUES(1,0)')
         con.execute('UPDATE company_id_counter SET last_id=MAX(last_id,(SELECT COALESCE(MAX(id),0) FROM companies)) WHERE id=1')
+        con.execute('''CREATE TABLE IF NOT EXISTS invoice_revisions (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id), snapshot TEXT NOT NULL, pdf_file TEXT NOT NULL, pdf_sha256 TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, user_id INTEGER)''')
         con.execute('PRAGMA user_version=17')
         con.execute('PRAGMA journal_mode=WAL')
         con.commit()

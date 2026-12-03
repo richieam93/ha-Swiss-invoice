@@ -42,7 +42,7 @@ from .numbering import (assign_number, peek_number, ensure_available, valid_pref
                         valid_counter, valid_padding)
 from .template_library import (TEMPLATE_FIELDS, snapshot, as_json, create_initial,
                                set_live_company, ensure_named, display_sender, DEFAULTS)
-from .designer import parse_layout, dumps_layout, default_layout
+from .designer import parse_layout, dumps_layout, default_layout, editor_layout
 from .search import search_all
 from .system_check import check_installation
 from .branding import (uploaded_logo, save_company_logo, save_site_logo,
@@ -65,6 +65,10 @@ def redirect(url):
 
 def to_dict(row):
     return dict(row) if row is not None else None
+
+
+class StockShortage(ValueError):
+    pass
 
 
 def create_app(data_dir=None):
@@ -309,7 +313,7 @@ def create_app(data_dir=None):
         return assign_number(con, cid, kind, company, invoice_year or date.today().year)
 
     def parse_lines(data, kind, tax_registered=True):
-        fields = ['description','qty','unit','price','tax_rate','tax_mode','discount','item_id']
+        fields = ['description','qty','unit','price','tax_rate','tax_mode','discount','item_id','free_text','sku']
         arrays = {k:data.getlist(k+'[]') for k in fields}
         n = len(arrays['description'])
         if n > 150:
@@ -401,6 +405,10 @@ def create_app(data_dir=None):
             cust_id = insert_customer(con, cid, cd)
         customer = customer_snapshot(con, cid, cust_id)
         items = parse_lines(data, kind, bool(company['tax_registered']))
+        for line in items:
+            if line['item_id']:
+                item=fetch(con,'items',cid,int(line['item_id']))
+                line['sku']=line['sku'] or item['sku']
         result = summarize(items, data.get('discount','0'))
         if kind == 'credit' and cents(result['total']) >= 0:
             raise ValueError('Eine Gutschrift muss einen negativen Gesamtbetrag aufweisen')
@@ -432,14 +440,14 @@ def create_app(data_dir=None):
                 currency,subject,notes,discount,subtotal,tax_total,total,tax_breakdown) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                 (cid,kind,number,*vals))
             iid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
-        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=? WHERE id=? AND company_id=?',(as_json(design),design_name,iid,cid))
+        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=?,order_number=? WHERE id=? AND company_id=?',(as_json(design),design_name,str(data.get('order_number',existing.get('order_number','') if existing else '')).strip()[:100],iid,cid))
         for pos,ln in enumerate(result['lines'],1):
             item_id = ln['item_id']
             if item_id:
                 fetch(con,'items',cid,int(item_id))
-            con.execute('''INSERT INTO invoice_lines(company_id,invoice_id,item_id,position,description,qty,unit,price,tax_rate,tax_mode,discount,line_net)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
-                        (cid,iid,item_id,pos,ln['description'],ln['qty'],ln['unit'],ln['price'],ln['tax_rate'],ln['tax_mode'],ln['discount'],ln['line_net']))
+            con.execute('''INSERT INTO invoice_lines(company_id,invoice_id,item_id,position,description,qty,unit,price,tax_rate,tax_mode,discount,line_net,sku,free_text)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                        (cid,iid,item_id,pos,ln['description'],ln['qty'],ln['unit'],ln['price'],ln['tax_rate'],ln['tax_mode'],ln['discount'],ln['line_net'],ln.get('sku',''),ln.get('free_text','')))
         if not silent:
             audit(con,cid,author,'Beleg gespeichert',f"{kind} #{iid}")
         return iid
@@ -458,7 +466,7 @@ def create_app(data_dir=None):
             design,design_name=json.loads(src['layout_snapshot']),src['layout_name']
         else:
             design,design_name=resolve_invoice_layout(con,company)
-        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=? WHERE id=? AND company_id=?',(as_json(design),design_name,iid,cid))
+        con.execute('UPDATE invoices SET layout_snapshot=?,layout_name=?,order_number=? WHERE id=? AND company_id=?',(as_json(design),design_name,src.get('order_number',''),iid,cid))
         origin=allrows(con,'SELECT * FROM invoice_lines WHERE invoice_id=? AND company_id=? ORDER BY position',(src['id'],cid))
         if credit:
             rows=[]
@@ -473,9 +481,9 @@ def create_app(data_dir=None):
         else:
             lines=[dict(ln) for ln in origin]
         for pos,ln in enumerate(lines,1):
-            con.execute('''INSERT INTO invoice_lines(company_id,invoice_id,item_id,position,description,qty,unit,price,tax_rate,tax_mode,discount,line_net)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
-                        (cid,iid,ln['item_id'],pos,ln['description'],ln['qty'],ln['unit'],ln['price'],ln['tax_rate'],ln['tax_mode'],ln['discount'],ln['line_net']))
+            con.execute('''INSERT INTO invoice_lines(company_id,invoice_id,item_id,position,description,qty,unit,price,tax_rate,tax_mode,discount,line_net,sku,free_text)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                        (cid,iid,ln['item_id'],pos,ln['description'],ln['qty'],ln['unit'],ln['price'],ln['tax_rate'],ln['tax_mode'],ln['discount'],ln['line_net'],ln.get('sku',''),ln.get('free_text','')))
         audit(con,cid,uid,'Beleg dupliziert',f"{src['number']} -> {number}")
         return iid
 
@@ -494,7 +502,7 @@ def create_app(data_dir=None):
         lines=[dict(x) for x in allrows(con,'SELECT * FROM invoice_lines WHERE invoice_id=? AND company_id=? ORDER BY position',(inv['id'],cid))]
         return make_pdf(inv,c,cust,lines,preview=preview)
 
-    def issue_invoice(con, cid, inv, company, uid):
+    def issue_invoice(con, cid, inv, company, uid, allow_shortage=False, revision=False):
         if inv['status'] != 'draft':
             raise ValueError('Nur Entwuerfe koennen freigegeben werden')
         customer=customer_snapshot(con,cid,inv['customer_id'])
@@ -503,6 +511,7 @@ def create_app(data_dir=None):
                 raise ValueError('Firmendaten: IBAN ist ungueltig')
             build_payload(company,customer,inv['total'],inv['currency'],
                           f"{cid:05d}{inv['id']:012d}",inv['number'])
+        con.execute("UPDATE invoice_lines SET sku=COALESCE((SELECT sku FROM items WHERE items.id=invoice_lines.item_id AND items.company_id=invoice_lines.company_id),'') WHERE company_id=? AND invoice_id=? AND sku=''",(cid,inv['id']))
         if inv['kind']=='invoice':
             lines=allrows(con,'SELECT * FROM invoice_lines WHERE invoice_id=? AND company_id=?',(inv['id'],cid))
             required={}
@@ -511,10 +520,17 @@ def create_app(data_dir=None):
                     item=fetch(con,'items',cid,ln['item_id'])
                     if item['track_stock']:
                         required[item['id']]=required.get(item['id'], Decimal('0'))+dec(ln['qty'])
+            shortages=[]
             for item_id,qty in required.items():
                 item=fetch(con,'items',cid,item_id)
                 if dec(item['stock'])<qty:
-                    raise ValueError(f"Nicht genug Lagerbestand: {item['name']} ({item['stock']} verfuegbar)")
+                    shortages.append(f"Nicht genug Lagerbestand: {item['name']} ({item['stock']} verfuegbar, {qty} benoetigt)")
+            if shortages and not allow_shortage:
+                raise StockShortage('\n'.join(shortages))
+            for item_id,qty in required.items():
+                item=fetch(con,'items',cid,item_id)
+                if dec(item['stock'])<qty:
+                    audit(con,cid,uid,'Fehlbestand bestaetigt',f"{inv['number']}: {item['sku']} ({item['stock']} / {qty})")
                 con.execute('UPDATE items SET stock=? WHERE id=? AND company_id=?',
                             (str(dec(item['stock'])-qty),item_id,cid))
                 con.execute('INSERT INTO stock_movements(company_id,item_id,invoice_id,quantity,note) VALUES(?,?,?,?,?)',
@@ -528,7 +544,7 @@ def create_app(data_dir=None):
         pdf_bytes,qr=pdf_for(con,stamped,company,cid)
         dest_dir=root/'archive'/str(cid)
         dest_dir.mkdir(exist_ok=True)
-        dest=dest_dir/f"{inv['id']:08d}.pdf"
+        dest=dest_dir/(f"{inv['id']:08d}-rev-{uuid.uuid4().hex}.pdf" if revision else f"{inv['id']:08d}.pdf")
         temp=dest.with_suffix('.tmp')
         temp.write_bytes(pdf_bytes)
         os.replace(temp,dest)
@@ -1855,7 +1871,7 @@ def create_app(data_dir=None):
         """Build one parameterized filter for the on-screen list and its CSV export."""
         if kind not in ('invoice','quote','credit'):
             raise HTTPException(400, 'Ungueltige Belegart')
-        if status not in ('','draft','sent','partial','paid','overdue','cancelled'):
+        if status not in ('','draft','sent','partial','paid','overdue','cancelled','removed'):
             raise HTTPException(400, 'Ungueltiger Statusfilter')
         if currency not in ('','CHF','EUR'):
             raise HTTPException(400, 'Ungueltige Waehrung')
@@ -1885,7 +1901,8 @@ def create_app(data_dir=None):
                 "WHEN CAST(i.total AS REAL)>0 AND CAST(i.paid_total AS REAL)>=CAST(i.total AS REAL) THEN 'paid' "
                 "WHEN i.kind='invoice' AND i.due_date<? THEN 'overdue' "
                 "WHEN CAST(i.paid_total AS REAL)>0 THEN 'partial' ELSE 'sent' END")
-        if status:
+        conditions.append("i.removed_at!=''" if status=='removed' else "i.removed_at=''")
+        if status and status!='removed':
             conditions.append('('+expr+')=?')
             params.extend([date.today().isoformat(),status])
         where=' AND '.join(conditions)
@@ -1970,12 +1987,15 @@ def create_app(data_dir=None):
         user,co=current(request,'editor')
         with transaction(db_path) as con:
             inv=fetch(con,'invoices',co['id'],rid)
-            if inv['status']!='draft':
+            if inv['status']!='draft' and not (co['role']=='admin' and co['invoice_allow_edit'] and inv['kind']=='invoice' and inv['status']!='cancelled' and not inv['removed_at']):
                 notify(request,'Freigegebene Belege koennen nicht veraendert werden; bitte kopieren.','error')
                 return redirect(f'/invoices/{rid}')
             lines=[dict(r) for r in allrows(con,'SELECT * FROM invoice_lines WHERE company_id=? AND invoice_id=? ORDER BY position',(co['id'],rid))]
-            cust=[dict(r) for r in allrows(con,'SELECT * FROM customers WHERE company_id=? AND active=1 ORDER BY name',(co['id'],))]
-            article=[dict(r) for r in allrows(con,'SELECT * FROM items WHERE company_id=? AND active=1 ORDER BY name',(co['id'],))]
+            for line in lines:
+                if not line['sku'] and line['item_id']:
+                    line['sku']=fetch(con,'items',co['id'],line['item_id'])['sku']
+            cust=[dict(r) for r in allrows(con,'SELECT * FROM customers WHERE company_id=? AND (active=1 OR id=?) ORDER BY name',(co['id'],inv['customer_id']))]
+            article=[dict(r) for r in allrows(con,'SELECT * FROM items WHERE company_id=? AND (active=1 OR id IN (SELECT item_id FROM invoice_lines WHERE company_id=? AND invoice_id=?)) ORDER BY name',(co['id'],co['id'],rid))]
         return view(request,'invoice_form.html',invoice=inv,number_hint=inv['number'],lines=lines,customers=cust,items=article,editing=True)
 
     @app.get('/api/invoices/check-number')
@@ -1990,6 +2010,8 @@ def create_app(data_dir=None):
             if exclude_id:
                 inv=fetch(con,'invoices',co['id'],exclude_id)
                 if inv['status']!='draft':
+                    if co['role']=='admin' and co['invoice_allow_edit'] and inv['kind']=='invoice' and inv['status']!='cancelled' and not inv['removed_at']:
+                        return {'available':number==inv['number'],'message':'Belegnummer bleibt bei einer Korrektur erhalten.'}
                     return {'available':False,'message':'Nur im Entwurf aenderbar.'}
             taken=is_taken(con,co['id'],number,exclude_id or None)
         return {'available':not taken,'message': 'Nummer ist frei.' if not taken else 'Diese Belegnummer wird bereits verwendet.'}
@@ -2009,7 +2031,7 @@ def create_app(data_dir=None):
                     raise ValueError('Geschäft gewechselt. Bitte Seite neu laden.')
                 if rid:
                     old=fetch(con,'invoices',co['id'],rid)
-                    if old['status']!='draft' or old['kind']!=kind:
+                    if (old['status']!='draft' and not (co['role']=='admin' and co['invoice_allow_edit'] and old['kind']=='invoice' and old['status']!='cancelled' and not old['removed_at'])) or old['kind']!=kind:
                         raise ValueError('Nur bearbeitbare Entwuerfe duerfen angezeigt werden.')
                 design,_=resolve_invoice_layout(con,co,data.get('layout_selection'),old)
                 if str(data.get('new_customer_name') or '').strip():
@@ -2018,6 +2040,10 @@ def create_app(data_dir=None):
                 else:
                     cust=customer_snapshot(con,co['id'],data.get('customer_id'))
                 lines=parse_lines(data,kind,bool(co['tax_registered']))
+                for line in lines:
+                    if line['item_id']:
+                        item=fetch(con,'items',co['id'],int(line['item_id']))
+                        line['sku']=line['sku'] or item['sku']
                 result=summarize(lines,data.get('discount','0'))
                 if not result['lines']:
                     raise ValueError('Bitte mindestens eine Rechnungsposition erfassen.')
@@ -2035,7 +2061,7 @@ def create_app(data_dir=None):
             invoice={'kind':kind,'number':number,'invoice_date':valid_date(data.get('invoice_date')),
                      'service_date':valid_date(data.get('service_date')) if data.get('service_date') else '',
                      'due_date':valid_date(data.get('due_date')),'currency':currency,
-                     'subject':str(data.get('subject','')).strip()[:140],
+                     'subject':str(data.get('subject','')).strip()[:140], 'order_number':str(data.get('order_number','')).strip()[:100],
                      'notes':str(data.get('notes',''))[:3000],
                      'subtotal':result['subtotal'],'tax_total':result['tax_total'],
                      'total':result['total'],'tax_breakdown':json.dumps(result['tax_breakdown'])}
@@ -2068,6 +2094,8 @@ def create_app(data_dir=None):
             if not any(v.strip() for v in data.getlist('description[]')):
                 raise ValueError('Mindestens eine Position erforderlich.')
             with transaction(db_path,True) as con:
+                if kind=='invoice' and co['invoice_direct_issue']:
+                    raise HTTPException(409,'Direkte Rechnungsstellung: kein Server-Entwurf.')
                 existing=fetch(con,'invoices',co['id'],rid) if rid else None
                 if existing and (existing['status']!='draft' or existing['kind']!=kind):
                     raise HTTPException(409,'Dieser Beleg kann nicht mehr bearbeitet werden.')
@@ -2077,6 +2105,39 @@ def create_app(data_dir=None):
                     'status':'draft','layout_name':record['layout_name'],'saved_at':datetime.now().strftime('%H:%M:%S')}
         except (ValueError,OverflowError,sqlite3.IntegrityError) as exc:
             raise HTTPException(422,str(exc)) from exc
+
+    def revise_invoice(con,cid,data,inv,co,uid):
+        if inv['kind']!='invoice' or inv['status'] in ('draft','cancelled') or inv['removed_at']:
+            raise ValueError('Dieser Beleg kann nicht korrigiert werden.')
+        if data.get('revision_expected') is not None and data.get('revision_expected')!=inv['pdf_sha256']:
+            raise ValueError('Rechnung wurde inzwischen geändert. Bitte neu öffnen.')
+        if str(data.get('number') or inv['number'])!=inv['number']:
+            raise ValueError('Die Nummer eines freigegebenen Belegs bleibt erhalten.')
+        if cents(inv['paid_total'])!=0 and (str(data.get('customer_id'))!=str(inv['customer_id']) or data.get('new_customer_name') or data.get('currency','CHF')!=inv['currency']):
+            raise ValueError('Bei verbuchten Zahlungen bleiben Kunde und Währung unverändert.')
+        old_lines=allrows(con,'SELECT * FROM invoice_lines WHERE company_id=? AND invoice_id=? ORDER BY position',(cid,inv['id']))
+        path=(root/inv['pdf_file']).resolve()
+        if not inv['pdf_file'] or not path.is_relative_to((root/'archive').resolve()) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=inv['pdf_sha256']:
+            raise ValueError('Original-PDF fehlt oder ist verändert. Korrektur nicht möglich.')
+        con.execute('INSERT INTO invoice_revisions(company_id,invoice_id,snapshot,pdf_file,pdf_sha256,user_id) VALUES(?,?,?,?,?,?)',
+                    (cid,inv['id'],as_json({'invoice':dict(inv),'lines':[dict(x) for x in old_lines]}),inv['pdf_file'],inv['pdf_sha256'],uid))
+        # Neutralise only the net movements already booked for this document.
+        movements=allrows(con,'SELECT item_id,quantity FROM stock_movements WHERE company_id=? AND invoice_id=?',(cid,inv['id']))
+        totals={}
+        for mv in movements: totals[mv['item_id']]=totals.get(mv['item_id'],Decimal(0))+dec(mv['quantity'])
+        for item_id,amount in totals.items():
+            if amount:
+                item=fetch(con,'items',cid,item_id)
+                con.execute('UPDATE items SET stock=? WHERE company_id=? AND id=?',(str(dec(item['stock'])-amount),cid,item_id))
+                con.execute('INSERT INTO stock_movements(company_id,item_id,invoice_id,quantity,note) VALUES(?,?,?,?,?)',(cid,item_id,inv['id'],str(-amount),'Korrektur '+inv['number']))
+        con.execute("UPDATE invoices SET status='draft' WHERE company_id=? AND id=?",(cid,inv['id']))
+        iid=write_invoice(con,cid,data,inv['kind'],co,inv,uid)
+        revised=fetch(con,'invoices',cid,iid)
+        if cents(revised['total'])<cents(inv['paid_total']):
+            raise ValueError('Neuer Betrag liegt unter bereits gebuchten Zahlungen. Zuerst Zahlung korrigieren oder Gutschrift erstellen.')
+        issue_invoice(con,cid,revised,co,uid,allow_shortage=data.get('allow_shortage')=='1',revision=True)
+        audit(con,cid,uid,'Rechnung korrigiert',inv['number'])
+        return iid
 
     @app.post('/invoices/save')
     async def invoice_save(request:Request):
@@ -2088,16 +2149,23 @@ def create_app(data_dir=None):
         try:
             with transaction(db_path,True) as con:
                 existing=fetch(con,'invoices',co['id'],rid) if rid else None
-                if existing and (existing['status']!='draft' or existing['kind'] != kind):
-                    raise ValueError('Beleg ist nicht mehr bearbeitbar')
-                iid=write_invoice(con,co['id'],data,kind,co,existing,user['id'])
-            notify(request,'Entwurf gespeichert')
+                if existing and existing['kind'] != kind:
+                    raise ValueError('Belegart kann nicht verändert werden')
+                if existing and existing['status']!='draft':
+                    if co['role']!='admin' or not co['invoice_allow_edit']:
+                        raise ValueError('Beleg ist nicht mehr bearbeitbar')
+                    iid=revise_invoice(con,co['id'],data,existing,co,user['id'])
+                else:
+                    iid=write_invoice(con,co['id'],data,kind,co,existing,user['id'])
+                    if kind=='invoice' and co['invoice_direct_issue']:
+                        issue_invoice(con,co['id'],fetch(con,'invoices',co['id'],iid),co,user['id'],allow_shortage=data.get('allow_shortage')=='1')
+            notify(request,'Rechnung gespeichert und archiviert' if kind=='invoice' and (co['invoice_direct_issue'] or (existing and existing['status']!='draft')) else 'Entwurf gespeichert')
             return redirect(f'/invoices/{iid}')
-        except (ValueError,sqlite3.IntegrityError) as exc:
+        except (ValueError,OSError,sqlite3.IntegrityError) as exc:
             if rid:
                 with transaction(db_path) as con:
                     state=fetch(con,'invoices',co['id'],rid)
-                if state['status']!='draft':
+                if state['status']!='draft' and not (co['role']=='admin' and co['invoice_allow_edit'] and state['kind']=='invoice' and state['status']!='cancelled' and not state['removed_at']):
                     notify(request,'Freigegebener Beleg bleibt unveraenderbar. Bitte kopieren.','error')
                     return redirect(f'/invoices/{rid}')
             # Eingaben bei einem Fehler nicht wegwerfen: ein wichtiger Editor-Workflow.
@@ -2106,13 +2174,13 @@ def create_app(data_dir=None):
                 article=[dict(r) for r in allrows(con,'SELECT * FROM items WHERE company_id=? AND active=1 ORDER BY name',(co['id'],))]
                 suggestion,_=peek_number(con,co['id'],kind,co,date.today().year)
             invoice={k:str(data.get(k,'')).strip() for k in (
-                'number','invoice_date','service_date','due_date','currency','subject','notes','discount',
+                'number','invoice_date','service_date','due_date','currency','subject','notes','discount','order_number',
                 'new_customer_name','new_customer_email','new_customer_street',
                 'new_customer_building','new_customer_zip','new_customer_city','new_customer_country','new_customer_payment_days')}
-            invoice.update(id=rid or None,kind=kind,customer_id=str(data.get('customer_id','')),layout_selection=str(data.get('layout_selection','')))
+            invoice.update(id=rid or None,kind=kind,status=state['status'] if rid else 'draft',pdf_sha256=data.get('revision_expected',state.get('pdf_sha256','')) if rid else '',customer_id=str(data.get('customer_id','')),layout_selection=str(data.get('layout_selection','')))
             if rid and invoice['layout_selection']=='saved':
                 invoice['layout_snapshot']=state.get('layout_snapshot','');invoice['layout_name']=state.get('layout_name','')
-            columns=('description','qty','unit','price','tax_rate','tax_mode','discount','item_id')
+            columns=('description','qty','unit','price','tax_rate','tax_mode','discount','item_id','free_text','sku')
             groups={k:data.getlist(k+'[]') for k in columns}
             line_count=min(150,max((len(a) for a in groups.values()),default=0))
             lines=[{k:(groups[k][i] if i<len(groups[k]) else '') for k in columns}
@@ -2122,7 +2190,7 @@ def create_app(data_dir=None):
                         'tax_mode':'taxable','discount':'0','item_id':''}]
             return view(request,'invoice_form.html',invoice=invoice,
                         number_hint=invoice['number'] or suggestion,lines=lines,customers=cust,
-                        items=article,editing=bool(rid),error_inline=str(exc))
+                        items=article,editing=bool(rid),error_inline=str(exc),stock_warning=isinstance(exc,StockShortage))
 
     @app.get('/invoices/{rid}')
     async def invoice_detail(request:Request,rid:int):
@@ -2138,22 +2206,25 @@ def create_app(data_dir=None):
             used_ids={r['item_id'] for r in lines if r['item_id']}
             items_by_id={i:fetch(con,'items',co['id'],i) for i in used_ids}
             preflight=invoice_checks(inv,co,cust,lines,items_by_id) if inv['status']=='draft' else []
+            revisions=allrows(con,'SELECT id,created_at FROM invoice_revisions WHERE company_id=? AND invoice_id=? ORDER BY id DESC',(co['id'],rid))
         inv['display_status']=invoice_status(inv)
         snapshot=json.loads(inv.get('company_snapshot') or '{}')
         registered=bool(snapshot.get('tax_registered',co['tax_registered'])) if inv['status']!='draft' else bool(co['tax_registered'])
         discounts=discount_details(lines,inv.get('discount','0'))
         return view(request,'invoice_detail.html',invoice=inv,customer=cust,lines=lines,payments=payments,
                     tax_visible=registered,discounts=discounts,
-                    reminders=reminders,recurring=recurring,preflight=preflight,balance=cents(inv['total'])-cents(inv['paid_total']))
+                    reminders=reminders,recurring=recurring,preflight=preflight,revisions=revisions,balance=cents(inv['total'])-cents(inv['paid_total']))
 
     @app.post('/invoices/{rid}/issue')
     async def issue(request:Request,rid:int):
-        user,co=current(request,'editor');await form(request)
+        user,co=current(request,'editor');data=await form(request)
         try:
             with transaction(db_path,True) as con:
                 inv=fetch(con,'invoices',co['id'],rid)
-                has_qr=issue_invoice(con,co['id'],inv,co,user['id'])
+                has_qr=issue_invoice(con,co['id'],inv,co,user['id'],allow_shortage=data.get('allow_shortage')=='1')
             notify(request,'Beleg freigegeben und als PDF archiviert.' + ('' if has_qr or inv['kind']!='invoice' else ' Ohne hinterlegte IBAN kein QR-Zahlteil!'))
+        except StockShortage as exc:
+            return view(request,'stock_issue_warning.html',invoice=inv,warning=str(exc))
         except (ValueError,OSError,sqlite3.IntegrityError) as exc:
             notify(request,str(exc),'error')
         return redirect(f'/invoices/{rid}')
@@ -2182,6 +2253,11 @@ def create_app(data_dir=None):
         data=await form(request)
         with transaction(db_path,True) as con:
             inv=fetch(con,'invoices',co['id'],rid)
+            if inv['status']!='draft' and inv['kind']=='invoice' and co['role']=='admin' and co['invoice_allow_remove']:
+                con.execute('UPDATE invoices SET removed_at=CURRENT_TIMESTAMP WHERE company_id=? AND id=?',(co['id'],rid))
+                audit(con,co['id'],user['id'],'Rechnung aus Liste entfernt',inv['number'])
+                notify(request,'Rechnung entfernt; Archiv und Zahlungen bleiben erhalten.')
+                return redirect('/invoices?kind=invoice')
             if inv['status']!='draft':
                 raise HTTPException(409,'Nur Entwuerfe koennen geloescht werden. Freigegebene Belege bleiben erhalten.')
             if inv['pdf_file'] or inv['issued_at'] or cents(inv['paid_total'])!=0:
@@ -2226,6 +2302,27 @@ def create_app(data_dir=None):
         except ValueError:
             pass
         return redirect('/invoices?'+urlencode(query))
+
+    @app.post('/invoices/{rid}/restore')
+    async def restore_invoice(request:Request,rid:int):
+        user,co=current(request,'admin');await form(request)
+        with transaction(db_path,True) as con:
+            inv=fetch(con,'invoices',co['id'],rid)
+            con.execute("UPDATE invoices SET removed_at='' WHERE company_id=? AND id=?",(co['id'],rid))
+            audit(con,co['id'],user['id'],'Rechnung wieder angezeigt',inv['number'])
+        return redirect(f'/invoices/{rid}')
+
+    @app.get('/invoices/{rid}/revisions/{rev}/pdf')
+    async def revision_pdf(request:Request,rid:int,rev:int):
+        user,co=current(request)
+        with transaction(db_path) as con:
+            row=one(con,'SELECT * FROM invoice_revisions WHERE company_id=? AND invoice_id=? AND id=?',(co['id'],rid,rev))
+            if not row: raise HTTPException(404)
+            path=(root/row['pdf_file']).resolve()
+            if not path.is_relative_to((root/'archive').resolve()) or not path.is_file(): raise HTTPException(404)
+            content=path.read_bytes()
+            if hashlib.sha256(content).hexdigest()!=row['pdf_sha256']: raise HTTPException(409,'Original-PDF verändert')
+        return Response(content,media_type='application/pdf')
 
     @app.post('/invoices/{rid}/cancel')
     async def cancel_invoice(request:Request,rid:int):
@@ -2921,6 +3018,16 @@ def create_app(data_dir=None):
             notify(request,str(exc),'error')
         return redirect('/settings')
 
+    @app.post('/settings/invoice-workflow')
+    async def invoice_workflow_settings(request:Request):
+        user,co=current(request,'admin');data=await form(request)
+        with transaction(db_path,True) as con:
+            con.execute('UPDATE companies SET invoice_direct_issue=?,invoice_allow_edit=?,invoice_allow_remove=? WHERE id=?',
+                        (*(int(data.get(key)=='1') for key in ('invoice_direct_issue','invoice_allow_edit','invoice_allow_remove')),co['id']))
+            audit(con,co['id'],user['id'],'Rechnungsworkflow geändert','')
+        notify(request,'Rechnungseinstellungen gespeichert')
+        return redirect('/settings#hi-workflow')
+
     @app.post('/settings/branding')
     async def settings_branding(request:Request):
         user, co = current(request, 'admin')
@@ -3016,7 +3123,7 @@ def create_app(data_dir=None):
             title_size=int(data.get('template_title_size',26))
         except (ValueError,TypeError) as exc:
             raise ValueError('Ungueltige Schriftgroesse.') from exc
-        if title_size not in (22,26,30,34):
+        if not 7 <= title_size <= 36:
             raise ValueError('Bitte eine gueltige Schriftgroesse waehlen.')
         table_style=str(data.get('template_table_style','lines'))
         if table_style not in ('lines','zebra','clean'):
@@ -3026,7 +3133,7 @@ def create_app(data_dir=None):
             body_size=int(data.get('template_body_size',9))
         except (ValueError,TypeError) as exc:
             raise ValueError('Ungueltige Schrift- oder Logogroesse.') from exc
-        if not 30 <= logo_size <= 640 or body_size not in (8,9,10):
+        if not 30 <= logo_size <= 640 or not 7 <= body_size <= 12:
             raise ValueError('Bitte eine erlaubte Schrift- und Logogroesse waehlen.')
         logo_geometry={}
         for key,default,minimum,maximum in (
@@ -3140,7 +3247,7 @@ def create_app(data_dir=None):
             row=one(con,'SELECT * FROM invoice_templates WHERE company_id=? AND id=?',(co['id'],selected['id']))
             settings=template_edit_settings(co,row)
             revision=template_revision(co,row)
-        layout=parse_layout(settings.get('designer_layout') or '')
+        layout=editor_layout(settings)
         return view(request,'template_editor.html',settings=settings,library=library,selected_template=selected,
                     revision=revision,layout=layout,sender=display_sender(settings),
                     initial_tab=tab if tab in ('identity','design','free','texts','preview') else ('free' if settings['designer_enabled'] else 'identity'),
@@ -3170,6 +3277,7 @@ def create_app(data_dir=None):
         try:
             name=ensure_named(data.get('template_name'))
             options=parse_template_options(data)
+            options['designer_layout']=dumps_layout(editor_layout(options))
             copy=str(data.get('save_as','0'))=='1'
             with transaction(db_path,True) as con:
                 row,source=unified_source(con,co,data)
@@ -3203,6 +3311,7 @@ def create_app(data_dir=None):
             with transaction(db_path) as con:
                 _,source=unified_source(con,co,data)
             options=parse_template_options(data)
+            options['designer_layout']=dumps_layout(editor_layout(options))
             options.update(branding_options(data,source,temporary=temporary))
             if getattr(data.get('template_logo_upload'),'filename',''): options['template_show_logo']=1
             return render_template_pdf(source,options,kind=str(data.get('_preview_kind','invoice')))

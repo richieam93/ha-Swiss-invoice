@@ -50,7 +50,7 @@ def title_parts(value, preferred=26, width=350):
     # Fit large customer-specific headings in the left half of the A4 sheet.
     # Never paint over dates on the right or off the edge of the page.
     title=str(value or 'Rechnung').strip() or 'Rechnung'
-    for size in range(int(preferred),max(13,int(preferred)-5),-1):
+    for size in range(int(preferred),max(6,int(preferred)-5),-1):
         if stringWidth(title, 'Helvetica-Bold', size)<=width:
             return [title], size
     def fitted(size):
@@ -70,7 +70,7 @@ def title_parts(value, preferred=26, width=350):
             parts.append(remaining[:n].strip())
             remaining=remaining[n:].strip()
         return parts
-    for size in range(int(preferred),13,-1):
+    for size in range(int(preferred),6,-1):
         parts=fitted(size)
         if len(parts)<=2:
             return parts,size
@@ -152,7 +152,7 @@ def section_header(c, inv, company, customer, page=1, preview=False):
         kind = {'invoice': company.get('template_title', 'Rechnung'),
                 'quote': 'Offerte', 'credit': 'Gutschrift'}[inv['kind']]
         title_size = int(company.get('template_title_size', 26) or 26)
-        if title_size not in (22, 26, 30, 34):
+        if not 7 <= title_size <= 36:
             title_size = 26
         title_lines, title_size=title_parts(kind,title_size)
         if len(title_lines)==1:
@@ -168,6 +168,8 @@ def section_header(c, inv, company, customer, page=1, preview=False):
         if inv.get('service_date') and company.get('template_show_service_date', 1):
             right(c, W-M, H-307, 'Leistungsdatum: ' + inv['service_date'], 9)
         right(c, W-M, H-324, 'Faellig: ' + inv['due_date'], 9)
+        if customer.get('number'):
+            right(c,W-M,H-338,'Kundennr.: '+str(customer['number']),8,MUTED)
         if company.get('uid'):
             txt(c, M, H-(342 if len(title_lines)>1 else 334), ('UID / MWST: ' if company.get('tax_registered',1) else 'UID: ') + company['uid'], 8, MUTED)
     else:
@@ -229,7 +231,8 @@ def invoice_pages(c, inv, company, customer, lines, preview=False):
                                'spacious': (49,16)}.get(density,(37,13))
     table_style=company.get('template_table_style','lines')
     body_size=int(company.get('template_body_size',9) or 9)
-    if body_size not in (8,9,10): body_size=9
+    if not 7 <= body_size <= 12: body_size=9
+    row_gap=max(row_gap,body_size+2)
     discounts = discount_details(lines, inv.get('discount','0'))
     tax_enabled = bool(company.get('tax_registered', 1))
     has_global = Decimal(discounts['global_percent']) != 0
@@ -238,48 +241,64 @@ def invoice_pages(c, inv, company, customer, lines, preview=False):
     if inv.get('subject'):
         for idx, sub_line in enumerate(wrap_words(inv['subject'],75)[:2]):
             txt(c,M,H-369-idx*13,sub_line,9,INK,idx==0)
-    y = line_table_header(c, H-(407 if inv.get('subject') else 378), accent, company.get('template_style','modern'))
+    table_top=407 if inv.get('subject') else 378
+    if inv.get('order_number'):
+        for j,part in enumerate(wrap_words('Bestellnummer: '+inv['order_number'],80)):
+            txt(c,M,H-table_top- j*12+6,part,9,INK)
+        table_top+=12*len(wrap_words('Bestellnummer: '+inv['order_number'],80))+7
+    y = line_table_header(c, H-table_top, accent, company.get('template_style','modern'))
     for row_index, line in enumerate(lines):
-        desc = wrap_words(line['description'], 41 if body_size<=9 else 37)
-        if len(desc) > 10:
-            desc = desc[:9] + ['...']
-        row_height = max(row_min_height, 19 + row_gap * len(desc))
-        if y-row_height < 197:
-            c.showPage()
-            page += 1
-            section_header(c, inv, company, customer, page, preview=preview)
-            y = line_table_header(c, H-209, accent, company.get('template_style','modern'))
-        if table_style=='zebra' and row_index%2==1:
-            c.setFillColor(col('#f0f5fb'))
-            c.rect(M,y-row_height+2,W-2*M,row_height-2,fill=1,stroke=0)
-        for i, part in enumerate(desc):
-            txt(c, M+12, y-12-i*row_gap, part, body_size)
-        right(c, 359, y-13, f"{line['qty']} {line['unit']}", body_size)
-        right(c, 431, y-13, money(line['price']), body_size)
-        # Show each line *before* the global invoice discount. The final
-        # invoice-wide reduction is itemized once in the totals section.
+        # Use font metrics rather than a fixed character count, and never
+        # truncate a stored position merely because it spans multiple pages.
+        from .designer import _fit_text
+        desc = _fit_text(line['description'] + ('\nArt.-Nr.: '+line['sku'] if line.get('sku') else '') + ('\n'+line['free_text'] if line.get('free_text') else ''),'Helvetica',body_size,215)
         position_discount = discounts['lines'][row_index]
-        right(c, W-M-11, y-13, money(position_discount['after']), body_size, INK, True)
         annotations=[]
         if Decimal(str(line.get('discount','0'))) != 0:
             annotations.append(f"Positionsrabatt {line['discount']} % ({discount_adjustment(position_discount['discount'])} {inv['currency']})")
         if tax_enabled and line.get('tax_mode','taxable') != 'taxable':
             annotations.append({'exempt':'MWST befreit','excluded':'MWST ausgenommen'}.get(line.get('tax_mode'),''))
-        if annotations:
-            txt(c, M+12, y-row_height+5, '  |  '.join(annotations), 7, MUTED)
-        if table_style=='lines':
-            c.setStrokeColor(colors.HexColor('#ecf0f6'))
-            c.line(M, y-row_height+2, W-M, y-row_height+2)
-        y -= row_height
+        annotation_height=11*len(annotations)
+        row_height=max(row_min_height,19+row_gap*len(desc))+annotation_height
+        if y-row_height < 197:
+            c.showPage();page+=1
+            section_header(c,inv,company,customer,page,preview=preview)
+            y=line_table_header(c,H-209,accent,company.get('template_style','modern'))
+        continued=False
+        while desc:
+            max_lines=max(1,int((y-197-19-annotation_height)//row_gap))
+            chunk,desc=desc[:max_lines],desc[max_lines:]
+            row_height=max(row_min_height,19+row_gap*len(chunk))+(annotation_height if not desc else 0)
+            if table_style=='zebra' and row_index%2==1:
+                c.setFillColor(col('#f0f5fb'))
+                c.rect(M,y-row_height+2,W-2*M,row_height-2,fill=1,stroke=0)
+            for i,part in enumerate(chunk):
+                txt(c,M+12,y-12-i*row_gap,part,body_size)
+            if not continued:
+                right(c,359,y-13,f"{line['qty']} {line['unit']}",body_size)
+                right(c,431,y-13,money(line['price']),body_size)
+                right(c,W-M-11,y-13,money(position_discount['after']),body_size,INK,True)
+            if not desc:
+                for i,annotation in enumerate(annotations):
+                    txt(c,M+12,y-row_height+5+11*(len(annotations)-1-i),annotation,7,MUTED)
+            if table_style=='lines':
+                c.setStrokeColor(colors.HexColor('#ecf0f6'))
+                c.line(M,y-row_height+2,W-M,y-row_height+2)
+            y-=row_height
+            continued=True
+            if desc:
+                c.showPage();page+=1
+                section_header(c,inv,company,customer,page,preview=preview)
+                y=line_table_header(c,H-209,accent,company.get('template_style','modern'))
     tax_details = sorted(json.loads(inv['tax_breakdown'] or '{}').items(),
                          key=lambda x: (x[0] in ('exempt','excluded'), x[0])) if tax_enabled else []
     # Mehrere Steuersaetze muessen separat lesbar bleiben; bei einem Satz kann
     # der Benutzer auf eine einzelne MWST-Gesamtzeile wechseln.
     show_detail = bool(company.get('template_show_tax_breakdown', 1)) or len(tax_details) > 1
     tax_row_count = len(tax_details) if show_detail else (1 if tax_details else 0)
-    note_lines = wrap_words(inv.get('notes') or '', 88)[:7] if inv.get('notes') else []
+    note_lines = wrap_words(inv.get('notes') or '', 88) if inv.get('notes') else []
     show_terms = inv['kind'] == 'invoice' and bool(company.get('template_show_payment_terms', 1))
-    required = 120 + tax_row_count*17 + (36 if has_global else 0) + len(note_lines)*13 + (25 if show_terms else 0)
+    required = 120 + tax_row_count*17 + (36 if has_global else 0) + min(len(note_lines),7)*13 + (25 if show_terms else 0)
     if y-required < 78:
         c.showPage()
         page += 1
@@ -309,12 +328,15 @@ def invoice_pages(c, inv, company, customer, lines, preview=False):
     c.line(W-265, y+7, W-M, y+7)
     right(c, W-M-11, y-12, f"TOTAL     {money(inv['total'])} {inv['currency']}", 15, accent, True)
     y -= 57
-    if note_lines:
-        for part in note_lines:
-            txt(c, M, y, part, 9, MUTED)
-            y -= 13
+    for part in note_lines:
+        if y<78:
+            c.showPage();page+=1;section_header(c,inv,company,customer,page,preview=preview);y=H-215
+        txt(c,M,y,part,9,MUTED);y-=13
     if show_terms:
-        txt(c, M, y-8, company.get('payment_terms', '').replace('{days}', str(company.get('default_due_days', 30))), 9)
+        for part in wrap_words(company.get('payment_terms','').replace('{days}',str(company.get('default_due_days',30))),88):
+            if y<86:
+                c.showPage();page+=1;section_header(c,inv,company,customer,page,preview=preview);y=H-215
+            txt(c,M,y-8,part,9);y-=13
     c.showPage()
     return page
 

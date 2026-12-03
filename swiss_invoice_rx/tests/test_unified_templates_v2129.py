@@ -34,7 +34,7 @@ class UnifiedTests(LayoutSelectionTests):
     def test_copy_edit_preview_and_default(self):
         base=self.fields(); orig=self.sql('SELECT * FROM invoice_templates WHERE active=1')[0]
         layout=default_layout();layout['blocks'].append({'id':'extra','kind':'text','x':15,'y':80,'w':75,'h':8,'text':'Gemeinsamer Editor'})
-        data={**base,'template_name':'Kopie Nord','save_as':'1','template_title':'Werkstattrechnung','designer_enabled':'1','designer_layout':dumps_layout(layout),'template_sender_mode':'custom','template_sender_name':'Nord Werkstatt','template_sender_street':'Testweg','template_sender_zip':'6353','template_sender_city':'Weggis','template_sender_country':'CH','template_accent':'#0f766e','default_invoice_notes':'Gemeinsamer Text'}
+        data={**base,'template_name':'Kopie Nord','save_as':'1','template_title':'Werkstattrechnung','designer_enabled':'1','designer_layout':dumps_layout(layout),'template_sender_mode':'custom','template_sender_name':'Nord Werkstatt','template_sender_street':'Testweg','template_sender_zip':'3000','template_sender_city':'Bern','template_sender_country':'CH','template_accent':'#0f766e','default_invoice_notes':'Gemeinsamer Text'}
         image={'template_logo_upload':('logo.png',self.image('blue'),'image/png')}
         r=self.client.post('/templates/unified/preview.pdf',data=data,files=image);pdf=self.pdf(r)
         self.assertIn('Gemeinsamer Editor',pdf.pages[0].extract_text());self.assertIn('Nord Werkstatt',pdf.pages[0].extract_text())
@@ -42,7 +42,7 @@ class UnifiedTests(LayoutSelectionTests):
         r=self.client.post('/templates/unified/save',data=data,files=image);self.assertEqual(r.status_code,200,r.text);tid=r.json()['template_id']
         row=self.sql('SELECT * FROM invoice_templates WHERE id=?',(tid,))[0];payload=json.loads(row['payload']);self.assertEqual(row['active'],0);self.assertEqual(payload['template_accent'],'#0f766e');self.assertEqual(payload['default_invoice_notes'],'Gemeinsamer Text');self.assertIn('Gemeinsamer Editor',payload['designer_layout']);self.assertEqual(self.sql('SELECT * FROM invoice_templates WHERE active=1'),[orig]);self.assertEqual(self.client.get(f'/media/template-logo?template_id={tid}').status_code,200)
         # Editing an inactive template does not change the legal company or default.
-        data.update(self.fields(tid));data.update(template_name='Nord neu',designer_enabled='1',designer_layout=dumps_layout(layout),template_sender_mode='custom',template_sender_name='Nord Werkstatt',template_sender_street='Testweg',template_sender_zip='6353',template_sender_city='Weggis',template_sender_country='CH',save_as='0')
+        data.update(self.fields(tid));data.update(template_name='Nord neu',designer_enabled='1',designer_layout=dumps_layout(layout),template_sender_mode='custom',template_sender_name='Nord Werkstatt',template_sender_street='Testweg',template_sender_zip='3000',template_sender_city='Bern',template_sender_country='CH',save_as='0')
         r=self.client.post('/templates/unified/save',data=data);self.assertEqual(r.status_code,200,r.text)
         self.assertEqual(self.sql('SELECT name FROM invoice_templates WHERE active=1')[0]['name'],'Standard');self.assertEqual(self.sql('SELECT name FROM companies')[0]['name'],'Rechtliche Firma AG')
         # stale edit cannot overwrite the new revision

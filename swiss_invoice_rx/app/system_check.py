@@ -39,7 +39,7 @@ def check_installation(con, root, company, superadmin=False, archive_limit=300):
     scanned = 0
     verified = 0
     rows = con.execute('''SELECT id,number,pdf_file,pdf_sha256 FROM invoices
-        WHERE company_id=? AND pdf_file!='' ORDER BY id DESC LIMIT ?''',(cid,int(archive_limit))).fetchall()
+        WHERE company_id=? AND pdf_file!='' UNION ALL SELECT i.id,i.number || ' (frühere Fassung)',r.pdf_file,r.pdf_sha256 FROM invoice_revisions r JOIN invoices i ON i.id=r.invoice_id AND i.company_id=r.company_id WHERE r.company_id=? ORDER BY id DESC LIMIT ?''',(cid,cid,int(archive_limit))).fetchall()
     archive_root = (root/'archive'/str(cid)).resolve()
     for r in rows:
         scanned += 1
@@ -72,7 +72,7 @@ def check_installation(con, root, company, superadmin=False, archive_limit=300):
     else:
         add('info','Noch keine Archiv-PDFs','Freigegebene Belege werden hier zukuenftig kontrolliert.','/archive')
 
-    found_total = con.execute("SELECT COUNT(*) FROM invoices WHERE company_id=? AND pdf_file!=''",(cid,)).fetchone()[0]
+    found_total = con.execute("SELECT (SELECT COUNT(*) FROM invoices WHERE company_id=? AND pdf_file!='')+(SELECT COUNT(*) FROM invoice_revisions WHERE company_id=?)",(cid,cid)).fetchone()[0]
     if found_total > archive_limit:
         add('info','Archiv-Stichprobe',f'Die neuesten {archive_limit} von {found_total} Archivdateien wurden geprueft.')
 

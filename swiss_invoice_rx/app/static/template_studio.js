@@ -59,9 +59,11 @@
   function syncLogo(){const logo=$('studio-logo');const src=localLogo||(reset.checked?base+'/media/logo':savedLogo);if(src)logo.src=src;else logo.removeAttribute('src');render();}
   logoInput?.addEventListener('change',()=>{const file=logoInput.files?.[0];localLogo=null;if(file&&file.size<=5*1024*1024){const reader=new FileReader();reader.onload=()=>{if(logoInput.files?.[0]===file){localLogo=reader.result;syncLogo();}};reader.readAsDataURL(file);}syncLogo();});
   reset.addEventListener('change',syncLogo);
+  $('tpl-color').addEventListener('input',()=>{$('tpl-style').value='modern';});
   form.addEventListener('input',render);
   form.addEventListener('change',render);
   form.addEventListener('unifiedtab',render);
+  form.addEventListener('layoutchange',render);
   const presets = {
     business: { 'tpl-style':'modern','tpl-color':'#2563eb','tpl-header':'standard',
       'tpl-density':'normal','tpl-table':'lines','tpl-body':'9','tpl-size':'26' },
@@ -77,6 +79,7 @@
   form.querySelectorAll('button[data-accent]').forEach(btn => {
     btn.addEventListener('click', () => {
       $('tpl-color').value = btn.dataset.accent;
+      $('tpl-style').value='modern';
       markDirty();
     });
   });

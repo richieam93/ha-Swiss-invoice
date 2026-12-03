@@ -23,7 +23,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       customerSummary.textContent = 'Bitte einen Kunden auswaehlen oder direkt neu erfassen.';
       return;
     }
-    customerSummary.textContent = [selected.name, [selected.street,selected.building].filter(Boolean).join(' '),
+    customerSummary.textContent = [selected.number ? 'Kundennr. '+selected.number : '', selected.name, [selected.street,selected.building].filter(Boolean).join(' '),
       [selected.zip,selected.city].filter(Boolean).join(' '),selected.country||'CH'].filter(Boolean).join(' | ');
   }
   const customerResults=document.getElementById('customer-search-results');
@@ -189,7 +189,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
         rowCount++;
         {
           const row = document.createElement('tr');
-          const cell1 = document.createElement('td');cell1.textContent = desc;
+          const cell1 = document.createElement('td');cell1.textContent = [desc,byName(tr,'sku').value?'Art.-Nr.: '+byName(tr,'sku').value:'',byName(tr,'free_text').value].filter(Boolean).join('\n');cell1.style.whiteSpace='pre-wrap';
           const cell2 = document.createElement('td');cell2.textContent = byName(tr,'qty').value+' '+byName(tr,'unit').value;
           const cell3 = document.createElement('td');cell3.className = 'num';cell3.textContent = money(afterLine);
           row.append(cell1,cell2,cell3);previewRows.appendChild(row);
@@ -240,6 +240,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       el.value = el.name === 'qty[]' ? (kind === 'credit' ? '-1' : '1') :
                  el.name === 'price[]' || el.name === 'discount[]' ? '0' : '';
     });
+    tr.querySelectorAll('textarea').forEach(el=>el.value='');
     tr.querySelectorAll('select').forEach(el => {
       if (el.name === 'unit[]') chooseUnit(el,type === 'service' ? 'Std.' : type === 'text' ? '-' : 'Stk.');
       if (el.name === 'item_id[]') el.value = '';
@@ -257,7 +258,9 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   }
   function applyItem(tr,item) {
     byName(tr,'item_id').value=String(item.id);
-    byName(tr,'description').value=item.name+(item.description?' - '+item.description:'');
+    byName(tr,'description').value=item.name;
+    byName(tr,'sku').value=item.sku||'';
+    byName(tr,'free_text').value=item.description||'';
     byName(tr,'price').value=item.price;
     const select=byName(tr,'tax_rate');
     if (taxEnabled && select.tagName==='SELECT' && ![...select.options].some(opt => opt.value===String(item.tax_rate))) {
@@ -270,7 +273,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     markChanged();recalc();
   }
   function isBlankRow(row) {
-    return !byName(row,'description').value.trim() && !byName(row,'item_id').value &&
+    return !byName(row,'description').value.trim() && !byName(row,'item_id').value && !byName(row,'free_text').value.trim() && !byName(row,'sku').value.trim() &&
       !(Number(byName(row,'price').value) || 0) && !(Number(byName(row,'discount').value) || 0) &&
       (Number(byName(row,'qty').value) === 1 || (kind === 'credit' && Number(byName(row,'qty').value) === -1));
   }
@@ -383,6 +386,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   const copySelectValues = (from,to) => {
     const source = from.querySelectorAll('select'); const target = to.querySelectorAll('select');
     source.forEach((el,index) => {target[index].value = el.value;});
+    const textSource=from.querySelectorAll('textarea'),textTarget=to.querySelectorAll('textarea');
+    textSource.forEach((el,index)=>{textTarget[index].value=el.value;});
   };
   document.getElementById('add-row').addEventListener('click',() => addRow());
   document.getElementById('add-row-bottom').addEventListener('click',() => addRow());
@@ -429,7 +434,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   tbody.addEventListener('change',event => {
     if (event.target.classList.contains('item-picker')) {
       const tr=event.target.closest('.editor-line');const item=items.find(a => String(a.id)===event.target.value);
-      if (item)applyItem(tr,item);
+      if (item)applyItem(tr,item);else byName(tr,'sku').value='';
     }
     markChanged();recalc();
   });
@@ -511,6 +516,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
         reused.push({current:tr,original:snapshot});
       } else appended.push(tr);
       byName(tr,'item_id').value='';
+      byName(tr,'sku').value='';byName(tr,'free_text').value='';
       byName(tr,'description').value=row.description;
       byName(tr,'qty').value=row.qty;
       chooseUnit(byName(tr,'unit'),row.unit);
@@ -559,7 +565,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
                       kind,form.querySelector('[name="id"]').value||'new'].join(':');
   function snapshotDraft(){
     const pairs=[...new FormData(form).entries()].filter(([key,val])=>
-      key!=='_csrf' && key!=='id' && typeof val==='string');
+      key!=='_csrf' && key!=='id' && key!=='allow_shortage' && key!=='revision_expected' && typeof val==='string');
     return {saved:Date.now(),customerOpen:!newCustomer.hidden,pairs};
   }
   function persistLocalDraft(){
@@ -586,7 +592,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     // No form controls get replaced: selected client, CSRF and account remain trusted.
     for(const [name,list] of values){
       const elements=[...form.querySelectorAll('[name]')].filter(el=>el.name===name);
-      if(name==='kind'||name==='_csrf'||name==='id'||name==='_full_preview')continue;
+      if(name==='kind'||name==='_csrf'||name==='id'||name==='_full_preview'||name==='allow_shortage'||name==='revision_expected')continue;
       for(let i=0;i<Math.min(elements.length,list.length);i++){
         const el=elements[i];
         if(el.type==='file')continue;
@@ -617,6 +623,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   function scheduleAutosave(){
     clearTimeout(autosaveTimer);
     if(!changed||sending)return;
+    if(form.dataset.noAutosave==='1'){saveStatus.textContent='Änderungen lokal gesichert – bitte Rechnung speichern.';return;}
     if(!serverReady()){
       saveStatus.textContent='Zwischengespeichert im Browser – Kundenangaben und Position ergänzen.';
       saveStatus.classList.remove('error');return;
@@ -626,7 +633,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   }
   async function autosaveDraft(){
     clearTimeout(autosaveTimer);
-    if(!changed||sending||!serverReady())return;
+    if(form.dataset.noAutosave==='1'||!changed||sending||!serverReady())return;
     if(autosavePromise)return autosavePromise;
     const revision=autosaveVersion;
     const oldKey=draftKey();
@@ -707,7 +714,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       event.preventDefault();feedback('Mindestens eine Position braucht eine Beschreibung.',true);return;
     }
     if (preview) {feedback('Nicht gespeicherte PDF-Vorschau wird in einem neuen Tab geoeffnet.');return;}
-    sending=true;const button=document.getElementById('save-invoice');button.disabled=true;button.textContent='Entwurf wird gespeichert ...';
+    sending=true;const button=document.getElementById('save-invoice');button.disabled=true;button.textContent='Beleg wird gespeichert ...';
   });
   window.addEventListener('beforeunload',event => {if(changed && !sending){event.preventDefault();event.returnValue='';}});
   window.addEventListener('pagehide',()=>{if(sending)clearLocalDraft();});
@@ -734,4 +741,5 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   renderDueHint();
   recalc();
   restoreLocalDraft();
+  document.getElementById('stock-warning')?.scrollIntoView({block:'center'});
 })();

@@ -21,7 +21,10 @@ def dec(value, default='0'):
 
 
 def cents(value):
-    return dec(value).quantize(CENT, rounding=ROUND_HALF_UP)
+    try:
+        return dec(value).quantize(CENT, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError('Geldbetrag ausserhalb des erlaubten Bereichs') from exc
 
 
 def num(value):
@@ -54,6 +57,9 @@ def summarize(lines, global_discount='0'):
         price = dec(raw.get('price', '0'))
         if price < 0 or price > 999999999:
             raise ValueError(f'Position {index+1}: Preis muss positiv sein')
+        # Persisted/displayed unit prices have cent precision. Use that same
+        # amount in totals, so reload, discounts and printed prices agree.
+        price = cents(price)
         tax = dec(raw.get('tax_rate', '0'))
         mode = raw.get('tax_mode', 'taxable') or 'taxable'
         if mode not in ('taxable', 'exempt', 'excluded'):
@@ -68,7 +74,7 @@ def summarize(lines, global_discount='0'):
         key = str(tax.normalize()) if mode == 'taxable' else mode
         buckets[key] = buckets.get(key, Decimal('0')) + net
         result.append({'item_id': raw.get('item_id') or None,
-                       'description': description[:1000], 'qty': str(qty),
+                       'description': description[:1000], 'free_text': str(raw.get('free_text') or '')[:2000], 'sku': str(raw.get('sku') or '')[:100], 'qty': str(qty),
                        'unit': str(raw.get('unit', 'Stk.'))[:20],
                        'price': num(price), 'tax_rate': str(tax.normalize()), 'tax_mode': mode,
                        'discount': str(disc), 'line_net': num(net)})

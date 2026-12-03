@@ -28,6 +28,8 @@ LABELS = {'logo':'Logo','sender':'Absender','recipient':'Empfänger',
           'subject':'Betreff','table':'Positionstabelle','totals':'Betrag und Rabatte',
           'notes':'Bemerkungen','terms':'Zahlungsbedingungen','footer':'Fusszeile',
           'uid':'UID / MWST','text':'Eigener Text','line':'Linie','box':'Farbfläche','image':'Eigenes Bild'}
+ACCENT_KINDS = {'title','table','totals'}
+
 MIN_SIZES = {'table':(135,23),'totals':(80,25),'sender':(39,22),'recipient':(39,22),
              'title':(32,12),'number':(26,8),'dates':(40,22)}
 DEFAULT_BLOCKS = [
@@ -95,13 +97,17 @@ def parse_layout(value):
             raise ValueError(f'{LABELS[kind]}: Element liegt ausserhalb von A4 oder ist zu klein.')
         sz=b.get('size',9)
         try:sz=int(sz)
-        except (TypeError,ValueError) as exc:raise ValueError('Ungueltige Schriftgroesse.') from exc
+        except (TypeError,ValueError,OverflowError) as exc:raise ValueError('Ungueltige Schriftgroesse.') from exc
         if sz<7 or sz>36:raise ValueError('Schriftgroesse muss zwischen 7 und 36 pt liegen.')
         clean['size']=sz
         color=str(b.get('color','#14233c'))
         if not re.fullmatch(r'#[a-fA-F0-9]{6}',color):
             raise ValueError('Nur hexadezimale Farben (#RRGGBB) sind erlaubt.')
         clean['color']=color.lower()
+        if kind in ACCENT_KINDS and 'accent_linked' in b:
+            if not isinstance(b['accent_linked'],bool):
+                raise ValueError('Ungültige Farbverknüpfung.')
+            clean['accent_linked']=b['accent_linked']
         align=b.get('align','left')
         if align not in ('left','right','center'):raise ValueError('Textausrichtung ist ungueltig.')
         clean['align']=align
@@ -122,6 +128,38 @@ def parse_layout(value):
     if REQUIRED-kinds:
         raise ValueError('Pflichtfelder fehlen: '+', '.join(LABELS[x] for x in sorted(REQUIRED-kinds)))
     return {'version':1,'blocks':result}
+
+
+def editor_layout(options, raw=None):
+    """Resolve shared colours for the editor/save, not historical invoice snapshots.
+
+    Old blue default blocks follow the selected accent; other legacy colours
+    are preserved as individual overrides. Explicit overrides survive reloads.
+    """
+    raw=options.get('designer_layout','') if raw is None else raw
+    layout=parse_layout(raw)
+    accent=str(options.get('template_accent','#2563eb')).lower()
+    effective=accent if options.get('template_style','modern')=='modern' else INK.lower()
+    for b in layout['blocks']:
+        legacy='accent_linked' not in b
+        if b['kind'] in ACCENT_KINDS:
+            b.setdefault('accent_linked', b['color'] in ('#2563eb',accent,effective))
+            if b['accent_linked']:
+                b['color']=effective
+        if b['kind']=='title' and (not raw or (legacy and b['size']==24)):
+            b['size']=int(options.get('template_title_size',26))
+        if b['kind']=='table':
+            if not raw or (legacy and b['size']==9): b['size']=int(options.get('template_body_size',9))
+            b['size']=min(12,max(7,b['size']))
+        if not raw and b['kind']=='logo':
+            b.update(w=float(options.get('template_logo_size',110))/MM, h=float(options.get('template_logo_height_mm',19)), y=float(options.get('template_logo_y_mm',16)), fit=options.get('template_logo_fit','contain'))
+            x=float(options.get('template_logo_x_mm',15))
+            b['x']=210-x-b['w'] if options.get('template_header_layout')=='mirrored' else x
+            b['x']=min(205,max(-30,5-b['w'],b['x']))
+            b['y']=min(292,max(-30,5-b['h'],b['y']))
+        if not raw and b['kind']=='sender' and options.get('template_header_layout')=='mirrored':
+            b.update(x=15,align='left')
+    return parse_layout(layout)
 
 
 def dumps_layout(value):
@@ -271,29 +309,43 @@ def _header(c,b,co,y):
     return y+9
 
 
-def _row(c,b,line,y,co):
-    """Return drawn row height in mm, with text wrapping and column alignment."""
-    x,w=b['x']*MM,b['w']*MM
+def _row_metrics(b,line,co):
     body=min(12,max(7,int(b['size'])))
-    desc=str(line['description'])
-    parts=_fit_text(desc,'Helvetica',body,w*.51-8*MM)[:8]
-    has_discount=Decimal(str(line.get('discount','0'))) != 0
-    h=max(11,5+len(parts)*body*1.35/MM)+(5 if has_discount else 0)
-    if str(co.get('template_table_style','lines'))=='zebra' and int(line.get('_index',0))%2:
+    minimum,gap={'compact':(10,1.22),'normal':(13,1.4),'spacious':(17,1.65)}.get(co.get('template_density'),(13,1.4))
+    parts=_fit_text(str(line['description'])+('\nArt.-Nr.: '+line['sku'] if line.get('sku') else '')+('\n'+line['free_text'] if line.get('free_text') else ''),'Helvetica',body,b['w']*MM*.51-8*MM)
+    annotations=[]
+    if Decimal(str(line.get('discount','0'))) != 0:
+        annotations.append('Positionsrabatt '+str(line['discount'])+' % ('+
+                           discount_adjustment(line.get('_position_discount','0'))+' '+str(line.get('_currency','CHF'))+')')
+    if co.get('tax_registered',1):
+        annotation={'exempt':'MWST befreit','excluded':'MWST ausgenommen'}.get(line.get('tax_mode'))
+        if annotation: annotations.append(annotation)
+    return body,gap,minimum,parts,annotations
+
+
+def _row_height(body,gap,minimum,parts,annotations):
+    return max(minimum,5+len(parts)*body*gap/MM)+4*len(annotations)
+
+
+def _row(c,b,line,y,co,metrics,continuation=False):
+    """Draw one measured segment; continuation segments carry no duplicate amounts."""
+    x,w=b['x']*MM,b['w']*MM
+    body,gap,minimum,parts,annotations=metrics
+    h=_row_height(*metrics)
+    if co.get('template_table_style','lines')=='zebra' and int(line.get('_index',0))%2:
         c.setFillColor(col('#f1f5fa'));c.rect(x,A4[1]-(y+h)*MM,w,h*MM,stroke=0,fill=1)
     c.setFillColor(col(INK));c.setFont('Helvetica',body)
     for idx,txt in enumerate(parts):
-        c.drawString(x+3*MM,A4[1]-(y+4.5)*MM-idx*(body*1.35),txt)
-    baseline=A4[1]-(y+4.5)*MM
-    c.drawRightString(x+w*.68,baseline,str(line['qty'])+' '+str(line['unit']))
-    c.drawRightString(x+w*.83,baseline,money(line['price']))
-    c.setFont('Helvetica-Bold',body)
-    c.drawRightString(x+w-3*MM,baseline,money(line.get('_position_net',line['line_net'])))
-    if has_discount:
+        c.drawString(x+3*MM,A4[1]-(y+4.5)*MM-idx*(body*gap),txt)
+    if not continuation:
+        baseline=A4[1]-(y+4.5)*MM
+        c.drawRightString(x+w*.68,baseline,str(line['qty'])+' '+str(line['unit']))
+        c.drawRightString(x+w*.83,baseline,money(line['price']))
+        c.setFont('Helvetica-Bold',body)
+        c.drawRightString(x+w-3*MM,baseline,money(line.get('_position_net',line['line_net'])))
+    for i,annotation in enumerate(annotations):
         c.setFillColor(col(MUTED));c.setFont('Helvetica',7)
-        c.drawString(x+3*MM,A4[1]-(y+h-1.5)*MM,
-                     'Positionsrabatt '+str(line['discount'])+' % ('+
-                     discount_adjustment(line.get('_position_discount','0'))+' '+str(line.get('_currency','CHF'))+')')
+        c.drawString(x+3*MM,A4[1]-(y+h-1.5-4*(len(annotations)-1-i))*MM,annotation)
     if co.get('template_table_style','lines')=='lines':
         c.setStrokeColor(col('#e2e8f0'));c.setLineWidth(.5)
         c.line(x,A4[1]-(y+h)*MM,x+w,A4[1]-(y+h)*MM)
@@ -346,6 +398,9 @@ def designer_invoice_pages(c,inv,co,cust,lines,preview=False):
     """
     layout=parse_layout(co.get('designer_layout',''))
     blocks=layout['blocks']
+    effective=co.get('template_accent','#2563eb') if co.get('template_style','modern')=='modern' else INK
+    for block in blocks:
+        if block.get('accent_linked'): block['color']=effective
     bykind={b['kind']:b for b in blocks if b['kind'] not in ('text','image','box','line')}
     def decorate(page):
         if co.get('template_style')=='modern':
@@ -376,7 +431,17 @@ def designer_invoice_pages(c,inv,co,cust,lines,preview=False):
     summary_data=_summary_rows(inv,co,discounts)
     page=1
     decorate(page)
-    tb=bykind['table'];y=tb['y'];y=_header(c,tb,co,y)
+    tb=bykind['table'];y=tb['y']
+    # Reference data follows the free table position and reflows with it.
+    refs=[label+str(value) for label,value in [('Kundennr.: ',cust.get('number')),('Bestellnummer: ',inv.get('order_number'))] if value]
+    if refs:
+        ref_lines=[part for ref in refs for part in _fit_text(ref,'Helvetica',8,tb['w']*MM-6)]
+        if y+len(ref_lines)*4+18>263:
+            c.showPage();page+=1;decorate(page);y=34
+        c.setFillColor(col(INK));c.setFont('Helvetica',8)
+        for part in ref_lines:
+            c.drawString(tb['x']*MM+3,A4[1]-y*MM-8,part);y+=4
+    y=_header(c,tb,co,y)
     # Page bottom must stay clear of footer/preview marks.
     bottom=263
     for i,rawline in enumerate(lines):
@@ -384,14 +449,20 @@ def designer_invoice_pages(c,inv,co,cust,lines,preview=False):
         line['_position_net']=discounts['lines'][i]['after']
         line['_position_discount']=discounts['lines'][i]['discount']
         line['_currency']=inv['currency']
-        # Calculate row height once for page break to prevent drawing past page.
-        description=_fit_text(str(line['description']),'Helvetica',tb['size'],tb['w']*MM*.51-8*MM)[:8]
-        row_h=max(11,5+len(description)*tb['size']*1.35/MM)+(
-            5 if Decimal(str(line.get('discount','0'))) != 0 else 0)
-        if y+row_h>bottom:
-            c.showPage();page+=1;decorate(page)
-            y=_header(c,tb,co,34)
-        y+=_row(c,tb,line,y,co)
+        metrics=_row_metrics(tb,line,co)
+        body,gap,minimum,parts,annotations=metrics
+        # Ordinary rows stay intact; very long descriptions continue on later pages.
+        if y+_row_height(*metrics)>bottom and y>43:
+            c.showPage();page+=1;decorate(page);y=_header(c,tb,co,34)
+        continuation=False
+        while parts:
+            max_lines=max(1,int((bottom-y-5-4*len(annotations))*MM/(body*gap)))
+            chunk,parts=parts[:max_lines],parts[max_lines:]
+            segment=(body,gap,minimum,chunk,annotations if not parts else [])
+            y+=_row(c,tb,line,y,co,segment,continuation)
+            continuation=True
+            if parts:
+                c.showPage();page+=1;decorate(page);y=_header(c,tb,co,34)
     summary=bykind['totals']
     size=max(summary['h'],len(summary_data)*6.2+6)
     extra=[]

@@ -30,7 +30,7 @@ class LayoutSelectionTests(unittest.TestCase):
     def image(self,color):
         b=io.BytesIO();Image.new('RGB',(72,38),color).save(b,'PNG');return b.getvalue()
     def save_template(self,name,free=False,color='red'):
-        data={'_csrf':self.token('/templates/designer' if free else '/templates'),'template_name':name,'save_as':'1','template_show_logo':'1','template_sender_mode':'custom','template_sender_name':name,'template_sender_street':'Seestrasse','template_sender_building':'','template_sender_zip':'6353','template_sender_city':'Weggis','template_sender_country':'CH','template_sender_email':'','template_sender_phone':''}
+        data={'_csrf':self.token('/templates/designer' if free else '/templates'),'template_name':name,'save_as':'1','template_show_logo':'1','template_sender_mode':'custom','template_sender_name':name,'template_sender_street':'Musterweg','template_sender_building':'','template_sender_zip':'3000','template_sender_city':'Bern','template_sender_country':'CH','template_sender_email':'','template_sender_phone':''}
         if free:
             data.update(designer_layout=dumps_layout(default_layout()),designer_enabled='1')
         else:data.update(template_title='Rechnung',template_style='modern')

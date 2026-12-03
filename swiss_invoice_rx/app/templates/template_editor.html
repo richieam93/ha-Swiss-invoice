@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}Vorlagen{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ ingress_prefix }}/static/designer.css?v=2129">
-<link rel="stylesheet" href="{{ ingress_prefix }}/static/template_unified.css?v=2129">
-<div class="page-head"><div><span class="eyebrow">GESTALTUNG / {{ settings.name }}</span><h1>Vorlagen</h1><p>Ein Editor für Briefkopf, Design und freies A4-Layout. Änderungen gemeinsam speichern.</p></div></div>
+<link rel="stylesheet" href="{{ ingress_prefix }}/static/designer.css?v=21210">
+<link rel="stylesheet" href="{{ ingress_prefix }}/static/template_unified.css?v=21210">
+<div class="page-head"><div><span class="eyebrow">GESTALTUNG / {{ settings.name }}</span><h1>Vorlagen</h1><p>Ein Editor für Briefkopf, Design und freies A4-Layout. Änderungen gemeinsam speichern. Bei älteren Vorlagen einmal die Vorschau prüfen und die Vorlage speichern, damit die gemeinsamen Designwerte übernommen werden.</p></div></div>
 <section class="card unified-library">
   <div class="unified-library-row"><div class="field"><label for="unified-template-select">Vorlage bearbeiten</label><select id="unified-template-select">{% for item in library %}<option value="{{ item.id }}" {% if item.id==selected_template.id %}selected{% endif %}>{{ item.name }}{% if item.active %} · Standardvorlage{% endif %}</option>{% endfor %}</select></div>
   <div class="unified-library-buttons"><button type="button" class="btn btn-secondary" id="unified-copy" {% if library|length>=20 %}disabled{% endif %}>＋ Neue Vorlage aus dieser</button><span class="small-help">{{ library|length }} / 20 Vorlagen</span></div></div>
@@ -19,7 +19,7 @@
   <p id="unified-error" role="alert" hidden></p>
   <section id="panel-identity" role="tabpanel" aria-labelledby="tab-identity" class="unified-panel">    <section class="card form-section"><h2>Eigener Briefkopf &amp; Logo</h2>{% include "template_identity_fields.html" %}</section>
 </section>
-  <section id="panel-design" role="tabpanel" aria-labelledby="tab-design" class="unified-panel" hidden><div class="studio-layout"><div class="studio-form"><p class="small-help" id="studio-free-help" {% if not settings.designer_enabled %}hidden{% endif %}>Diese Einstellungen gelten für das Standardlayout. Das freie A4-Layout bleibt gespeichert.</p>    <section class="card form-section"><div class="section-title"><h2>01 / Erscheinungsbild</h2><span class="small-help">Design und Tabellen</span></div>
+  <section id="panel-design" role="tabpanel" aria-labelledby="tab-design" class="unified-panel" hidden><div class="studio-layout"><div class="studio-form"><p class="small-help" id="studio-free-help" {% if not settings.designer_enabled %}hidden{% endif %}>Design und freies A4-Layout verwenden dieselben Einstellungen. Eine neue Akzentfarbe gilt für Titel, Tabelle und Total. Individuelle Farben kannst du im A4-Layout festlegen.</p>    <section class="card form-section"><div class="section-title"><h2>01 / Erscheinungsbild</h2><span class="small-help">Design und Tabellen</span></div>
       <p class="small-help">Schnell starten: Ein Design w&auml;hlen und danach jedes Detail nach Wunsch ver&auml;ndern.</p>
       <div class="studio-presets" role="group" aria-label="Schnelldesigns">
         <button type="button" class="studio-preset" data-preset="business"><span class="preset-thumb preset-blue"><i></i><i></i><i></i></span><strong>Gesch&auml;ftlich</strong><small>Blau, klar</small></button>
@@ -44,7 +44,7 @@
           <option value="mirrored" {% if settings.template_header_layout=='mirrored' %}selected{% endif %}>Logo rechts / Adresse links</option>
         </select></div>
         <div class="field"><label for="tpl-size">Titelgr&ouml;sse</label><select name="template_title_size" id="tpl-size">
-          {% for size in (22,26,30,34) %}<option value="{{ size }}" {% if settings.template_title_size|int==size %}selected{% endif %}>{{ size }} pt</option>{% endfor %}
+          {% for size in range(7,37) %}<option value="{{ size }}" {% if settings.template_title_size|int==size %}selected{% endif %}>{{ size }} pt</option>{% endfor %}
         </select></div>
         <div class="field span-2"><label for="tpl-density">Abstand zwischen Rechnungspositionen</label><select name="template_density" id="tpl-density">
           <option value="compact" {% if settings.template_density=='compact' %}selected{% endif %}>Kompakt - viele Positionen</option>
@@ -57,7 +57,7 @@
           <option value="clean" {% if settings.template_table_style=='clean' %}selected{% endif %}>Ohne Trennlinien</option>
         </select></div>
         <div class="field"><label for="tpl-body">Schriftgr&ouml;sse der Positionen</label><select name="template_body_size" id="tpl-body">
-          {% for size in (8,9,10) %}<option value="{{ size }}" {% if settings.template_body_size|int==size %}selected{% endif %}>{{ size }} pt</option>{% endfor %}
+          {% for size in range(7,13) %}<option value="{{ size }}" {% if settings.template_body_size|int==size %}selected{% endif %}>{{ size }} pt</option>{% endfor %}
         </select></div>
         <div class="field"><label for="tpl-logo-size">Logo-Breite (pt)</label><input name="template_logo_size" id="tpl-logo-size" type="number" min="30" max="640" step="1" value="{{ settings.template_logo_size }}"><small>30–640 pt (bis ca. 226 mm)</small></div>
         <div class="field"><label for="tpl-logo-height">Logo-Höhe (mm)</label><input name="template_logo_height_mm" id="tpl-logo-height" type="number" min="5" max="330" step="any" value="{{ settings.template_logo_height_mm }}"></div>
@@ -66,7 +66,7 @@
         <div class="field span-2"><label for="tpl-logo-fit">Bildanpassung</label><select name="template_logo_fit" id="tpl-logo-fit"><option value="contain" {% if settings.template_logo_fit=='contain' %}selected{% endif %}>Ganzes Logo sichtbar</option><option value="cover" {% if settings.template_logo_fit=='cover' %}selected{% endif %}>Fläche füllen (Zuschneiden)</option><option value="stretch" {% if settings.template_logo_fit=='stretch' %}selected{% endif %}>Auf Fläche strecken</option></select></div>
       </div>
     </section>
-</div><div class="studio-preview-column"><h2>Standardlayout – Live-Vorschau</h2>    <div class="studio-preview-container" id="studio-standard-preview"><article class="studio-paper" id="invoice-preview" data-tax-rate="{{ settings.default_tax if settings.tax_registered else '0' }}" data-currency="{{ settings.currency }}" aria-label="Musterrechnung">
+</div><div class="studio-preview-column"><h2>Live-Vorschau des gewählten Layouts</h2>    <div id="shared-design-preview" hidden></div><div class="studio-preview-container" id="studio-standard-preview"><article class="studio-paper" id="invoice-preview" data-tax-rate="{{ settings.default_tax if settings.tax_registered else '0' }}" data-currency="{{ settings.currency }}" aria-label="Musterrechnung">
       <div class="studio-paper-top"><div class="studio-paper-brand" id="preview-brand">
           <img id="studio-logo" {% if document_logo_available %}src="{{ ingress_prefix }}/media/template-logo?template_id={{ selected_template.id }}"{% else %}hidden{% endif %} alt="Firmenlogo">
           <strong id="studio-wordmark">{{ sender.name }}</strong>
@@ -84,7 +84,7 @@
       <div class="studio-paper-footer" id="preview-footer">{{ settings.template_footer or settings.footer_text }}</div><span class="studio-paper-page" id="preview-pages" {% if not settings.template_show_page_numbers %}hidden{% endif %}>Seite 1</span>
     </article></div>
 </div></div></section>
-  <section id="panel-free" role="tabpanel" aria-labelledby="tab-free" class="unified-panel" hidden><div class="designer-notice"><b>Freier PDF-Designer:</b> Bausteine anklicken, ziehen oder millimetergenau einstellen. Mit der ersten Layoutänderung wird der freie Modus ausgewählt. Logos und Bilder können randlos gestaltet werden. Pflichtfelder und Swiss-QR-Zahlteil bleiben geschützt.</div><div id="layout-designer" class="designer-shell" data-logo-url="{{ ingress_prefix }}/media/template-logo?template_id={{ selected_template.id }}" data-company="{{ sender.name|e }}" data-address="{{ (sender.street ~ ' ' ~ sender.building ~ '\n' ~ sender.zip ~ ' ' ~ sender.city)|e }}" data-email="{{ sender.email|e }}" data-title="{{ settings.template_title|e }}" data-footer="{{ settings.template_footer|e }}" data-notes="{{ settings.default_invoice_notes|e }}" data-logo="{{ 1 if document_logo_available and settings.template_show_logo else 0 }}" data-logo-available="{{ 1 if document_logo_available else 0 }}" data-accent="{{ settings.template_accent|e }}" data-terms="{{ settings.payment_terms|e }}" data-enabled="{{ 1 if settings.designer_enabled else 0 }}" data-tax-registered="{{ 1 if settings.tax_registered else 0 }}">
+  <section id="panel-free" role="tabpanel" aria-labelledby="tab-free" class="unified-panel" hidden><div class="designer-notice"><b>Freier PDF-Designer:</b> Bausteine anklicken, ziehen oder millimetergenau einstellen. Mit der ersten Layoutänderung wird der freie Modus ausgewählt. Designfarben und Schriftgrössen werden gemeinsam verwendet. Logos und Bilder können randlos gestaltet werden. Pflichtfelder und Swiss-QR-Zahlteil bleiben geschützt.</div><div id="layout-designer" class="designer-shell" data-logo-url="{{ ingress_prefix }}/media/template-logo?template_id={{ selected_template.id }}" data-company="{{ sender.name|e }}" data-address="{{ (sender.street ~ ' ' ~ sender.building ~ '\n' ~ sender.zip ~ ' ' ~ sender.city)|e }}" data-email="{{ sender.email|e }}" data-title="{{ settings.template_title|e }}" data-footer="{{ settings.template_footer|e }}" data-notes="{{ settings.default_invoice_notes|e }}" data-logo="{{ 1 if document_logo_available and settings.template_show_logo else 0 }}" data-logo-available="{{ 1 if document_logo_available else 0 }}" data-accent="{{ settings.template_accent|e }}" data-terms="{{ settings.payment_terms|e }}" data-enabled="{{ 1 if settings.designer_enabled else 0 }}" data-tax-registered="{{ 1 if settings.tax_registered else 0 }}" data-tax-rate="{{ settings.default_tax if settings.tax_registered else 0 }}" data-currency="{{ settings.currency }}" data-due-days="{{ settings.default_due_days }}">
   <section class="designer-pal card" aria-label="Elemente">
     <h2>Bausteine</h2><p class="small-help">Zum Hinzufügen klicken. Jeder Block kann danach frei verschoben werden.</p>
     <div id="designer-tools" class="designer-tools">
@@ -128,7 +128,7 @@
         </div>
       </div>
       <div class="designer-prop-section"><label>Schriftgrösse <span class="small-help">(7–36 pt)</span><input id="d-size" type="number" min="7" max="36" step="1"></label>
-        <label>Farbe <input id="d-color" type="color"></label>
+        <label>Farbe <input id="d-color" type="color"></label><label id="d-accent-wrap" hidden><span><input id="d-accent-linked" type="checkbox"> Gemeinsame Akzentfarbe verwenden</span></label>
         <label>Textausrichtung <select id="d-align"><option value="left">Links</option><option value="center">Zentriert</option><option value="right">Rechts</option></select></label>
       </div>
       <div class="designer-prop-section" id="d-image-settings" hidden>
@@ -173,7 +173,7 @@
   <section id="panel-preview" role="tabpanel" aria-labelledby="tab-preview" class="unified-panel" hidden><div class="card"><div class="unified-preview-bar"><div class="field"><label for="tpl-preview-kind">Dokumenttyp</label><select id="tpl-preview-kind" name="_preview_kind"><option value="invoice">Rechnung</option><option value="quote">Offerte</option><option value="credit">Gutschrift</option></select></div><button type="button" class="btn btn-secondary" id="studio-refresh-pdf">Vorschau aktualisieren</button><a id="unified-open-pdf" class="btn" target="_blank" rel="noopener" hidden>PDF separat öffnen</a></div><p class="small-help">Muster-PDF mit allen aktuellen Eingaben, ohne Speichern. Der Swiss-QR-Zahlteil bleibt unabhängig vom Design; die Vorlage ist kein zahlbares Dokument.</p><p id="unified-preview-status" role="status"></p><iframe id="studio-pdf-frame" title="PDF-Musteransicht" class="unified-pdf"></iframe></div></section>
 </form>
 <script id="designer-initial" type="application/json">{{ layout|tojson }}</script>
-<script src="{{ ingress_prefix }}/static/template_studio.js?v=2129" defer></script>
-<script src="{{ ingress_prefix }}/static/designer.js?v=2129" defer></script>
-<script src="{{ ingress_prefix }}/static/template_unified.js?v=2129" defer></script>
+<script src="{{ ingress_prefix }}/static/template_studio.js?v=21210" defer></script>
+<script src="{{ ingress_prefix }}/static/designer.js?v=21210" defer></script>
+<script src="{{ ingress_prefix }}/static/template_unified.js?v=21210" defer></script>
 {% endblock %}
