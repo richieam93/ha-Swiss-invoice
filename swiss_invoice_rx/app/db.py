@@ -104,6 +104,10 @@ CREATE TABLE IF NOT EXISTS item_catalog (
  kind TEXT NOT NULL CHECK(kind IN ('unit','lagerort')), name TEXT NOT NULL,
  PRIMARY KEY(company_id,kind,name)
 );
+CREATE TABLE IF NOT EXISTS item_types (
+ company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, PRIMARY KEY(company_id,name)
+);
 CREATE TABLE IF NOT EXISTS suppliers (
  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
  number TEXT NOT NULL, name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
@@ -230,8 +234,8 @@ def initialize(path):
                       'restricted_company_id': 'INTEGER DEFAULT NULL',
                       'can_create_company': 'INTEGER NOT NULL DEFAULT 0',
                       'invited_from_company_id': 'INTEGER DEFAULT NULL'},
-            'inventory_snapshots': {'previous_id': 'INTEGER', 'default_reduction': "TEXT NOT NULL DEFAULT '0'"},
-            'inventory_lines': {'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
+            'inventory_snapshots': {'type_scope': "TEXT NOT NULL DEFAULT '[\"product\"]'", 'previous_id': 'INTEGER', 'default_reduction': "TEXT NOT NULL DEFAULT '0'"},
+            'inventory_lines': {'kind': "TEXT NOT NULL DEFAULT 'product'", 'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
             'items': {'reorder_point': "TEXT NOT NULL DEFAULT '5'", **{k: "TEXT NOT NULL DEFAULT ''" for k in ('unit','lagerort','product_group','barcode','manufacturer','internal_note')}},
             'invoices': { 'subject': "TEXT NOT NULL DEFAULT ''" },

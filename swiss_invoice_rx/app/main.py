@@ -188,6 +188,9 @@ def create_app(data_dir=None):
             if not selected_company and memberships:
                 selected_company = memberships[0]
                 request.session['cid'] = selected_company['id']
+        if selected_company and name in ('invoice_form.html','item_form.html','item_catalog.html','items.html'):
+            with transaction(db_path) as con:
+                context.setdefault('item_types',catalog.types(con,selected_company['id']))
         return TEMPLATES.TemplateResponse(request, name, {
             'user':user, 'company_menu':memberships, 'active_company':selected_company,
             'csrf':request.session['csrf'], 'flash':request.session.pop('flash', None),
@@ -1171,9 +1174,9 @@ def create_app(data_dir=None):
                             skipped+=1;continue
                         insert_customer(con,co['id'],values)
                     else:
-                        kind_value=(values.get('kind') or 'product').lower()
-                        if kind_value not in ('product','service'):
-                            raise ValueError(f'CSV Zeile {index}: kind muss product oder service sein')
+                        kind_value=(values.get('kind') or 'product').strip()
+                        kind_value=next((k for k,v in catalog.types(con,co['id']).items() if kind_value.casefold() in (k.casefold(),v.casefold())),kind_value)
+                        catalog.validate_type(con,co['id'],kind_value)
                         mode=(values.get('tax_mode') or 'taxable').lower()
                         if mode not in ('taxable','exempt','excluded'):
                             raise ValueError(f'CSV Zeile {index}: tax_mode ungueltig')
@@ -1346,7 +1349,7 @@ def create_app(data_dir=None):
         return redirect('/customers')
 
     def filtered_items(con, cid, q='', low=False, kind='', category='', archived=False, sort='name', lagerort=''):
-        if kind not in ('','product','service') or sort not in ('name','newest','price','stock'):
+        if (kind and kind not in catalog.types(con,cid)) or sort not in ('name','newest','price','stock'):
             raise HTTPException(400, 'Ungueltiger Artikel-Filter')
         clauses=['company_id=?','active=?',"(name LIKE ? ESCAPE '!' OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!' OR lagerort LIKE ? ESCAPE '!' OR barcode LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM item_suppliers l JOIN suppliers s ON s.id=l.supplier_id AND s.company_id=l.company_id WHERE l.company_id=items.company_id AND l.item_id=items.id AND (s.name LIKE ? ESCAPE '!' OR l.supplier_sku LIKE ? ESCAPE '!')))" ]
         args=[cid,0 if archived else 1,*([list_query(q)]*7)]
@@ -1428,6 +1431,18 @@ def create_app(data_dir=None):
         kind=str(data.get('kind','')); name=str(data.get('name','')).strip()
         if kind not in ('unit','lagerort') or not name or len(name)>(20 if kind=='unit' else 120): raise HTTPException(400,'Ungueltiger Stammdateneintrag')
         with transaction(db_path,True) as con: catalog.remember(con,co['id'],kind,name)
+        return redirect('/item-catalog')
+
+    @app.post('/item-catalog/type')
+    async def catalog_type(request:Request):
+        user,co=current(request,'editor'); data=await form(request)
+        if str(data.get('company_id'))!=str(co['id']): raise HTTPException(409,'Unternehmen gewechselt. Seite neu laden.')
+        try:
+            with transaction(db_path,True) as con:
+                name=catalog.add_type(con,co['id'],data.get('name',''))
+                audit(con,co['id'],user['id'],'Artikeltyp erstellt',name)
+            notify(request,'Artikeltyp erstellt.')
+        except ValueError as exc: notify(request,str(exc),'error')
         return redirect('/item-catalog')
 
     @app.post('/item-catalog/supplier')
@@ -1552,8 +1567,10 @@ def create_app(data_dir=None):
                 if dec(stock)<min(dec(existing['stock']) if existing else Decimal(0),Decimal(0)) or dec(stock)>1000000:
                     raise ValueError('Bestand ungueltig: Fehlbestand darf nicht groesser werden')
                 img=item_image(con,co['id'],data.get('image'),existing['image_path'] if existing else '')
+                new_type=str(data.get('new_kind','')).strip()
+                item_kind=catalog.add_type(con,co['id'],new_type) if new_type else catalog.validate_type(con,co['id'],str(data.get('kind','product')))
                 values=[str(data.get('sku','')).strip() or 'ART-'+uuid.uuid4().hex[:8].upper(),name,
-                        str(data.get('kind','product')),str(data.get('category',''))[:100],
+                        item_kind,str(data.get('category',''))[:100],
                         str(data.get('description',''))[:2000],cost,price,tax,str(data.get('tax_mode','taxable')),stock,
                         1 if data.get('track_stock') else 0,reorder_point,img]
                 meta={k:str(data.get(k,existing[k] if existing else '')).strip()[:20 if k=='unit' else 2000 if k=='internal_note' else 120] for k in catalog.ITEM_META}
@@ -1596,8 +1613,6 @@ def create_app(data_dir=None):
             if not name or len(name)>180:
                 raise ValueError('Artikelname: 1 bis 180 Zeichen erforderlich.')
             kind=str(data.get('kind','product'))
-            if kind not in ('product','service'):
-                raise ValueError('Nur Produkt oder Dienstleistung erlaubt.')
             mode=str(data.get('tax_mode','taxable'))
             if mode not in ('taxable','exempt','excluded'):
                 raise ValueError('Ungueltige MWST-Behandlung.')
@@ -1614,6 +1629,7 @@ def create_app(data_dir=None):
             if len(sku)>60:
                 raise ValueError('Artikelnummer zu lang (max. 60 Zeichen).')
             with transaction(db_path,True) as con:
+                catalog.validate_type(con,co['id'],kind)
                 if sku and one(con,'SELECT id FROM items WHERE company_id=? AND sku=?',(co['id'],sku)):
                     raise ValueError('Diese Artikelnummer ist bereits vergeben.')
                 if not sku:

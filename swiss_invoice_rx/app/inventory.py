@@ -13,6 +13,8 @@ from reportlab.platypus import SimpleDocTemplate, LongTable, TableStyle, Paragra
 
 from .billing import dec, cents, num, money, valid_date
 from .db import transaction, audit
+from . import catalog
+import json
 
 
 def number(value, *, price=False):
@@ -28,15 +30,25 @@ def number(value, *, price=False):
     return format(d, 'f') if d else '0'
 
 
-def live_rows(con, cid, basis):
+def type_scope(values, available, default=None):
+    if not values or values==['__default__']: return list(default or ['product'])
+    if '__all__' in values: return list(available)
+    if '__default__' in values: raise ValueError('Bitte Vorjahresauswahl oder konkrete Artikeltypen wählen.')
+    if any(k not in available for k in values): raise ValueError('Unbekannter Artikeltyp.')
+    return list(dict.fromkeys(values))
+
+
+def live_rows(con, cid, basis, kinds=None):
     if basis not in ('cost', 'price'):
         raise ValueError('Ungültige Preisbasis.')
-    # Include untracked products and nonzero archived products for review; exclude services.
-    return [dict(r) for r in con.execute('''SELECT sku,name,category,unit,lagerort,stock AS original_stock,
+    kinds=kinds if kinds is not None else ['product']
+    if not kinds: return []
+    # Keep untracked and nonzero archived items of the selected types.
+    return [dict(r) for r in con.execute('''SELECT sku,name,kind,category,unit,lagerort,stock AS original_stock,
         cost AS original_cost,price AS original_price,stock AS quantity,
         CASE WHEN ?='cost' THEN cost ELSE price END AS valuation_price,track_stock,active
-        FROM items WHERE company_id=? AND kind='product' AND (active=1 OR CAST(stock AS REAL)<>0)
-        ORDER BY sku COLLATE NOCASE,id''', (basis, cid))]
+        FROM items WHERE company_id=? AND kind IN ('''+','.join('?' for _ in kinds)+''') AND (active=1 OR CAST(stock AS REAL)<>0)
+        ORDER BY sku COLLATE NOCASE,id''', (basis, cid,*kinds))]
 
 
 def percentage(value):
@@ -88,13 +100,13 @@ def pdf_bytes(record, rows):
     small=ParagraphStyle('invsmall',parent=normal,fontSize=9,leading=12)
     def para(v,style=normal): return Paragraph(escape(str(v or '')).replace('\n','<br/>'),style)
     status='Abgeschlossen' if record['finalized_at'] else 'Nicht abgeschlossen'
-    if record['title']=='Aktuelle Inventarliste' and 'id' not in record: status='Aktueller Lagerstand'
+    if 'id' not in record: status='Aktueller Lagerstand'
     story=[para(record['title'],title), Spacer(1,5),para(record['company_name'],small),
            para(f"Stichtag: {record['as_of']}  |  Lagerkopie: {record['created_at']} UTC  |  {status}",small),
            para(f"Währung: {record['currency']}  |  Ausgangsbasis: {price_label(record['price_basis'])}  |  Positionen: {len(rows)}",small),Spacer(1,10)]
-    data=[[para(v,head) for v in ('Artikel-Nr.','Bezeichnung','Kategorie','Lagerort','Einheit','Bestand','Bewertung/Stk.','Wert')]]
+    data=[[para(v,head) for v in ('Artikel-Nr.','Bezeichnung','Kategorie / Typ','Lagerort','Einheit','Bestand','Bewertung/Stk.','Wert')]]
     for r in rows:
-        data.append([para(r[k]) for k in ('sku','name','category','lagerort','unit')]+[str(r['quantity']),money(r['effective_price']),money(r['value'])])
+        data.append([para(r['sku']),para(r['name']),para(' / '.join(filter(None,[r['category'],catalog.type_label(r.get('kind','product'))]))),para(r['lagerort']),para(r['unit'])]+[str(r['quantity']),money(r['effective_price']),money(r['value'])])
     if not rows: data.append(['',para('Keine Artikel vorhanden.'),'','','','','',''])
     data.append(['',para('Gesamter Inventarwert',ParagraphStyle('invtotal',parent=normal,fontName='Helvetica-Bold')),'','','','',record['currency'],money(total)])
     t=LongTable(data,colWidths=[83,196,95,87,57,62,87,92],repeatRows=1,hAlign='LEFT')
@@ -112,6 +124,23 @@ def pdf_bytes(record, rows):
     return stream.getvalue()
 
 
+def export_rows(rows, params):
+    kinds=params.getlist('kind')
+    if kinds and '__all__' not in kinds:
+        rows=[r for r in rows if r['kind'] in kinds]
+    category=params.get('category','')
+    if category: rows=[r for r in rows if r['category']==category]
+    sort1=params.get('sort1',''); sort2=params.get('sort2','')
+    keys={'sku':'sku','name':'name','category':'category','kind':'kind','lagerort':'lagerort','quantity':'quantity'}
+    for key in (sort1,sort2):
+        if key and key not in keys: raise HTTPException(400,'Ungültige Sortierung.')
+    if sort1 or sort2:
+        def value(r,k):
+            return dec(r[k]) if k=='quantity' else str(r.get(k,'')).casefold()
+        rows=sorted(rows,key=lambda r:tuple(value(r,k) for k in (sort1,sort2,'sku') if k))
+    return rows
+
+
 def register(app,db_path,current,view,form,redirect,notify,csv_download):
     def export(record,rows,fmt):
         if fmt not in ('csv','pdf'): raise HTTPException(404)
@@ -120,10 +149,10 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
         name='inventar-'+record['as_of']+('-'+str(record['id']) if 'id' in record else '')
         if fmt=='pdf':
             return Response(pdf_bytes(record,rows),media_type='application/pdf',headers={'Content-Disposition':f'inline; filename="{name}.pdf"'})
-        headers=['Stichtag','Liste','Währung','Artikelnummer','Bezeichnung','Kategorie','Lagerort','Einheit','Bestand','Bewertungspreis','Inventarwert']
-        data=[[record['as_of'],record['title'],record['currency'],r['sku'],r['name'],r['category'],r['lagerort'],r['unit'],r['quantity'],num(r['effective_price']),num(r['value'])] for r in rows]
-        data.append([record['as_of'],record['title'],record['currency'],'','Gesamter Inventarwert','','','','','',num(total)])
-        return csv_download(name+'.csv',headers,data,numeric=(8,9,10))
+        headers=['Stichtag','Liste','Währung','Artikelnummer','Bezeichnung','Kategorie','Lagerort','Einheit','Artikeltyp','Bestand','Bewertungspreis','Inventarwert']
+        data=[[record['as_of'],record['title'],record['currency'],r['sku'],r['name'],r['category'],r['lagerort'],r['unit'],catalog.type_label(r['kind']),r['quantity'],num(r['effective_price']),num(r['value'])] for r in rows]
+        data.append([record['as_of'],record['title'],record['currency'],'','Gesamter Inventarwert','','','','','','',num(total)])
+        return csv_download(name+'.csv',headers,data,numeric=(9,10,11))
 
     @app.get('/inventory')
     async def inventory_index(request: Request):
@@ -132,16 +161,23 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
             records=[dict(r) for r in con.execute('SELECT * FROM inventory_snapshots WHERE company_id=? ORDER BY as_of DESC,id DESC',(co['id'],))]
             for r in records:
                 _,rows=read_snapshot(con,co['id'],r['id']); r['count']=len(selected(rows)); r['total']=calculate(rows)
-            live=live_rows(con,co['id'],'cost'); total=calculate(live)
-        return view(request,'inventory.html',records=records,live_count=len(live),live_total=total)
+            types=catalog.types(con,co['id']); live=live_rows(con,co['id'],'cost'); total=calculate(live)
+            categories=[r[0] for r in con.execute("SELECT DISTINCT category FROM items WHERE company_id=? AND category!='' ORDER BY category COLLATE NOCASE",(co['id'],))]
+        return view(request,'inventory.html',records=records,live_count=len(live),live_total=total,item_types=types,categories=categories)
 
     @app.get('/inventory/live/{fmt}')
     async def inventory_live(request: Request,fmt:str,basis:str='cost'):
         _,co=current(request)
         try:
-            with transaction(db_path) as con: rows=live_rows(con,co['id'],basis)
+            with transaction(db_path) as con:
+                kinds=type_scope(request.query_params.getlist('kind'),catalog.types(con,co['id']))
+                rows=live_rows(con,co['id'],basis,kinds)
         except ValueError as exc: raise HTTPException(400,str(exc)) from exc
-        return export(header_for_live(co,basis),rows,fmt)
+        filtered=export_rows(rows,request.query_params)
+        record=header_for_live(co,basis)
+        if request.query_params.getlist('kind') or request.query_params.get('category'):
+            record['title']+=' – Auswahl'
+        return export(record,filtered,fmt)
 
     @app.post('/inventory/create')
     async def inventory_create(request: Request):
@@ -158,7 +194,8 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
                     if previous['as_of']>=as_of: raise ValueError('Vorjahresliste muss vor dem neuen Stichtag liegen.')
                     if previous['currency']!=co['currency']: raise ValueError('Währung der Vorjahresliste stimmt nicht überein.')
                     basis=previous['price_basis']
-                rows=live_rows(con,co['id'],basis)
+                kinds=type_scope(data.getlist('kind'),catalog.types(con,co['id']),json.loads(previous['type_scope']) if previous else None)
+                rows=live_rows(con,co['id'],basis,kinds)
                 default=previous['default_reduction'] if previous else percentage(data.get('reduction') or '0')
                 old={r['sku']:r for r in oldrows}
                 for r in rows:
@@ -171,16 +208,19 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
                             if prior['review'] and not prior['reviewed']: differences.append('Offene Prüfung aus Vorjahr')
                             for key,label in [('original_stock','Bestand'),('original_cost','Einkaufspreis'),('original_price','Verkaufspreis')]:
                                 if dec(r[key])!=dec(prior[key]): differences.append(f'{label}: {prior[key]} → {r[key]}')
-                            for key,label in [('name','Name'),('category','Kategorie'),('unit','Einheit'),('lagerort','Lagerort'),('active','Aktivstatus'),('track_stock','Lagerführung')]:
+                            for key,label in [('name','Name'),('kind','Artikeltyp'),('category','Kategorie'),('unit','Einheit'),('lagerort','Lagerort'),('active','Aktivstatus'),('track_stock','Lagerführung')]:
                                 if r[key]!=prior[key]: differences.append(label)
                             if dec(prior['quantity'])!=dec(prior['original_stock']): differences.append(f'Vorjahresmenge: {prior["quantity"]} (korrigiert)')
                             r['review']=', '.join(differences)
                         else: r.update(included=0,review='Neu im Hauptlager')
                 for prior in old.values():
+                    if prior['kind'] not in kinds: continue
+                    current_item=con.execute('SELECT kind FROM items WHERE company_id=? AND sku=?',(co['id'],prior['sku'])).fetchone()
+                    if current_item and current_item['kind'] not in kinds: continue
                     r=dict(prior); r.update(included=0,quantity='0',original_stock='0',active=0,review='Nicht im aktuellen Hauptlager – Bestand prüfen',reviewed=0); rows.append(r)
                 rid=con.execute('INSERT INTO inventory_snapshots(company_id,title,as_of,company_name,currency,price_basis) VALUES(?,?,?,?,?,?)',(co['id'],title,as_of,co['name'],co['currency'],basis)).lastrowid
-                con.execute('UPDATE inventory_snapshots SET previous_id=?,default_reduction=? WHERE id=?',(previous_id or None,default,rid))
-                keys=('sku','name','category','unit','lagerort','original_stock','original_cost','original_price','quantity','valuation_price','track_stock','active','included','reduction','review','reviewed')
+                con.execute('UPDATE inventory_snapshots SET previous_id=?,default_reduction=?,type_scope=? WHERE id=?',(previous_id or None,default,json.dumps(kinds,ensure_ascii=False),rid))
+                keys=('sku','name','kind','category','unit','lagerort','original_stock','original_cost','original_price','quantity','valuation_price','track_stock','active','included','reduction','review','reviewed')
                 con.executemany('INSERT INTO inventory_lines(snapshot_id,'+','.join(keys)+') VALUES('+','.join('?' for _ in range(len(keys)+1))+')',[(rid,*(r[k] for k in keys)) for r in rows])
                 audit(con,co['id'],user['id'],'Inventurliste erstellt',str(rid))
             notify(request,'Inventurliste erstellt. Hauptlager bleibt unverändert.')
@@ -193,20 +233,24 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
         _,co=current(request)
         with transaction(db_path) as con:
             con.execute('BEGIN'); record,rows=read_snapshot(con,co['id'],rid)
-        return export(record,rows,fmt)
+        filtered=export_rows(rows,request.query_params)
+        if len(selected(filtered))!=len(selected(rows)):
+            record={**record,'title':record['title']+' – Teilauszug'}
+        return export(record,filtered,fmt)
 
     @app.get('/inventory/{rid}')
     async def inventory_detail(request: Request,rid:int,page:int=1,q:str='',filter:str='all'):
         _,co=current(request)
         with transaction(db_path) as con:
             con.execute('BEGIN'); record,rows=read_snapshot(con,co['id'],rid)
+            types=catalog.types(con,co['id'])
         total=calculate(rows); q=q.strip()[:100]; query=q.casefold()
         filtered=[r for r in rows if not query or any(query in str(r[k]).casefold() for k in ('sku','name','category','lagerort'))]
         if filter=='review': filtered=[r for r in filtered if r['review'] and not r['reviewed']]
         elif filter=='included': filtered=selected(filtered)
         elif filter=='excluded': filtered=[r for r in filtered if not r['included']]
         size=75; pages=max(1,(len(filtered)+size-1)//size); page=min(max(page,1),pages)
-        return view(request,'inventory_detail.html',record=record,rows=filtered[(page-1)*size:page*size],total=total,count=len(rows),filtered_count=len(filtered),page=page,pages=pages,q=q,filter=filter,included_count=len(selected(rows)),review_count=sum(bool(r['review']) and not r['reviewed'] for r in rows),negative=sum(dec(r['quantity'])<0 for r in rows),untracked=sum(not r['track_stock'] for r in rows))
+        return view(request,'inventory_detail.html',record=record,rows=filtered[(page-1)*size:page*size],total=total,count=len(rows),filtered_count=len(filtered),page=page,pages=pages,q=q,filter=filter,included_count=len(selected(rows)),review_count=sum(bool(r['review']) and not r['reviewed'] for r in rows),negative=sum(dec(r['quantity'])<0 for r in rows),untracked=sum(not r['track_stock'] for r in rows),item_types={k:catalog.type_label(k) for k in dict.fromkeys(r['kind'] for r in rows)},catalog_types=types,categories=sorted({r['category'] for r in rows if r['category']}))
 
     @app.post('/inventory/{rid}/save')
     async def inventory_save(request: Request,rid:int):
@@ -253,7 +297,12 @@ def register(app,db_path,current,view,form,redirect,notify,csv_download):
                     if any(r['sku'].casefold()==sku.casefold() for r in rows): raise ValueError('Artikelnummer bereits vorhanden. Bitte vorhandene Position verwenden.')
                     quantity=number(data.get('quantity')); valuation=number(data.get('price'),price=True)
                     unit=str(data.get('unit','')).strip()[:40]; category=str(data.get('category','')).strip()[:100]
-                    con.execute('''INSERT INTO inventory_lines(snapshot_id,sku,name,category,unit,lagerort,original_stock,original_cost,original_price,quantity,valuation_price,track_stock,active,included,reduction,review,reviewed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(rid,sku,name,category,unit,'','0','0','0',quantity,valuation,0,1,1,record['default_reduction'],'Manuell hinzugefügt (nur Inventur)',0))
+                    kind=catalog.validate_type(con,co['id'],str(data.get('kind','product')))
+                    scope=json.loads(record['type_scope'])
+                    if kind not in scope:
+                        scope.append(kind)
+                        con.execute('UPDATE inventory_snapshots SET type_scope=? WHERE id=?',(json.dumps(scope,ensure_ascii=False),rid))
+                    con.execute('''INSERT INTO inventory_lines(snapshot_id,sku,name,kind,category,unit,lagerort,original_stock,original_cost,original_price,quantity,valuation_price,track_stock,active,included,reduction,review,reviewed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(rid,sku,name,kind,category,unit,'','0','0','0',quantity,valuation,0,1,1,record['default_reduction'],'Manuell hinzugefügt (nur Inventur)',0))
                 elif action in ('include_all','exclude_all'):
                     con.execute('UPDATE inventory_lines SET included=? WHERE snapshot_id=?',(int(action=='include_all'),rid))
                 else: raise ValueError('Ungültige Aktion.')

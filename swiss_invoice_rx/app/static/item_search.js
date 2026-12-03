@@ -23,7 +23,7 @@ const InvoiceItemSearch = (() => {
     const candidates=selected ? items.filter(i=>clean(i[selected.field])===selected.label) : items;
     if (!q) return selected ? candidates : [];
     return candidates.filter(item=>groupMatches.length ? groupMatches.some(g=>clean(item[g.field])===g.label) :
-      [item.name,item.sku,item.category,item.product_group,item.description].some(v=>lower(v).includes(q)));
+      [item.name,item.sku,item.category,item.product_group,item.description,item.kind,item.kind==='product'?'Produkt':item.kind==='service'?'Dienstleistung':''].some(v=>lower(v).includes(q)));
   }
   return {groups,find};
 })();

@@ -335,7 +335,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       button.setAttribute('role','option');
       const info=document.createElement('span');const title=document.createElement('strong');
       title.textContent=item.name;const sku=document.createElement('small');
-      sku.textContent=(item.sku||'Ohne Artikelnummer')+(item.kind==='service'?' · Dienstleistung':' · Artikel')+(item.category?' · '+item.category:'')+(item.product_group?' · '+item.product_group:'');
+      sku.textContent=(item.sku||'Ohne Artikelnummer')+(' · '+(item.kind==='service'?'Dienstleistung':item.kind==='product'?'Produkt':item.kind))+(item.category?' · '+item.category:'')+(item.product_group?' · '+item.product_group:'');
       info.append(title,sku);
       const price=document.createElement('b');price.textContent=money(Number(item.price)||0)+' '+document.getElementById('invoice-currency').value;
       button.append(info,price);button.addEventListener('click',()=>addFoundItem(item));searchResults.appendChild(button);

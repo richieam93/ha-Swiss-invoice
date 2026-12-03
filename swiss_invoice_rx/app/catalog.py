@@ -84,3 +84,28 @@ def import_metadata(z, rows):
         primary=preferred if preferred in entries else next((k for k,x in entries.items() if x['is_primary']),None)
         for k,x in entries.items(): x['is_primary']=int(k==primary)
         v['_suppliers']=list(entries.values())
+
+
+BUILTIN_TYPES={'product':'Produkt','service':'Dienstleistung'}
+
+def type_label(kind):
+    return BUILTIN_TYPES.get(kind,kind)
+
+def types(con,cid):
+    # Include any legacy type already assigned in this company.
+    names=[r[0] for r in con.execute("SELECT name FROM item_types WHERE company_id=? UNION SELECT kind FROM items WHERE company_id=? ORDER BY 1 COLLATE NOCASE",(cid,cid))]
+    return {**BUILTIN_TYPES,**{n:n for n in names if n and n not in BUILTIN_TYPES}}
+
+def add_type(con,cid,name):
+    name=str(name).strip()
+    reserved={'__default__','__all__','produkte','dienstleistungen'}
+    if not name or len(name)>80 or any(ord(c)<32 or ord(c)==127 for c in name) or name.casefold() in reserved:
+        raise ValueError('Artikeltyp: 1 bis 80 Zeichen, keine reservierten Namen.')
+    if any(name.casefold() in (k.casefold(),v.casefold()) for k,v in types(con,cid).items()):
+        raise ValueError('Dieser Artikeltyp ist bereits vorhanden.')
+    con.execute('INSERT INTO item_types(company_id,name) VALUES(?,?)',(cid,name))
+    return name
+
+def validate_type(con,cid,kind):
+    if kind not in types(con,cid): raise ValueError('Unbekannter Artikeltyp. Bitte zuerst in den Stammdaten erstellen.')
+    return kind
