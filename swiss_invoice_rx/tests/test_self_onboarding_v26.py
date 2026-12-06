@@ -32,7 +32,7 @@ class NewBusinessWizardTests(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         self.owner.post('/setup', data={'_csrf':self.csrf(self.owner,'/setup'),
                           'company_name':'Firma Alpha AG','full_name':'Eigentuemer',
-                          'email':'owner@example.ch','password':'LongVerySecurePass1!',
+                          'email':'owner@example.example','password':'LongVerySecurePass1!',
                           'password2':'LongVerySecurePass1!'})
 
     @staticmethod
@@ -43,7 +43,7 @@ class NewBusinessWizardTests(unittest.TestCase):
         assert m, (path,page.text[:300])
         return m.group(1)
 
-    def invite(self,email='tenant@example.ch'):
+    def invite(self,email='tenant@example.example'):
         result=self.owner.post('/team',data={'_csrf':self.csrf(self.owner,'/team'),
                        'create_own_company':'1','email':email,'full_name':'Neuer Benutzer',
                        'password':'AReallySecurePassword123!'})
@@ -57,7 +57,7 @@ class NewBusinessWizardTests(unittest.TestCase):
             self.assertEqual(u['invited_from_company_id'],1)
         return u['id']
 
-    def login_invited(self,email='tenant@example.ch'):
+    def login_invited(self,email='tenant@example.example'):
         result=self.invited.post('/login',data={'_csrf':self.csrf(self.invited,'/login'),
                   'email':email,'password':'AReallySecurePassword123!'})
         self.assertEqual(result.status_code,303)
@@ -67,7 +67,7 @@ class NewBusinessWizardTests(unittest.TestCase):
     def fields(self, **update):
         data={'_csrf':self.csrf(self.invited,'/onboarding'),'business_type':'private',
               'name':'Meine Privatrechnungen','street':'Seestrasse','building':'22',
-              'zip':'4001','city':'Basel','country':'CH','email':'tenant@example.ch',
+              'zip':'4001','city':'Basel','country':'CH','email':'tenant@example.example',
               'currency':'CHF','qr_reference_type':'AUTO','iban':'',
               'default_due_days':'14','password_new':'TheNewPrivatePassword123!',
               'password_confirm':'TheNewPrivatePassword123!'}
@@ -114,7 +114,7 @@ class NewBusinessWizardTests(unittest.TestCase):
             self.assertEqual(rows[1]['tax_registered'],0)
             self.assertEqual(rows[1]['default_tax'],'0')
             self.assertEqual(rows[1]['default_due_days'],14)
-            user=con.execute("SELECT * FROM users WHERE email='tenant@example.ch'").fetchone()
+            user=con.execute("SELECT * FROM users WHERE email='tenant@example.example'").fetchone()
             self.assertEqual(user['can_create_company'],0)
             self.assertEqual(user['restricted_company_id'],2)
             memberships=con.execute('SELECT company_id,role FROM memberships WHERE user_id=?',(user['id'],)).fetchall()
@@ -134,10 +134,10 @@ class NewBusinessWizardTests(unittest.TestCase):
         self.onboard()
         self.invited.post('/logout',data={'_csrf':self.csrf(self.invited,'/dashboard')})
         rejected=self.invited.post('/login',data={'_csrf':self.csrf(self.invited,'/login'),
-                     'email':'tenant@example.ch','password':'AReallySecurePassword123!'})
+                     'email':'tenant@example.example','password':'AReallySecurePassword123!'})
         self.assertEqual(rejected.headers['location'],'/login')
         accepted=self.invited.post('/login',data={'_csrf':self.csrf(self.invited,'/login'),
-                     'email':'tenant@example.ch','password':'TheNewPrivatePassword123!'})
+                     'email':'tenant@example.example','password':'TheNewPrivatePassword123!'})
         self.assertEqual(accepted.headers['location'],'/dashboard')
 
     def test_legal_form_and_tax_registration_are_separate(self):
@@ -210,7 +210,7 @@ class NewBusinessWizardTests(unittest.TestCase):
 
     def test_existing_email_cannot_be_invited_to_new_tenant(self):
         r=self.owner.post('/team',data={'_csrf':self.csrf(self.owner,'/team'),
-                 'create_own_company':'1','email':'owner@example.ch','password':'AnotherStrongPassword123!'})
+                 'create_own_company':'1','email':'owner@example.example','password':'AnotherStrongPassword123!'})
         self.assertEqual(r.status_code,303)
         with db_connect(self.db) as con:
             self.assertEqual(con.execute('SELECT COUNT(*) FROM users').fetchone()[0],1)
@@ -222,7 +222,7 @@ class NewBusinessWizardTests(unittest.TestCase):
         with db_connect(self.db) as con:
             self.assertIsNone(con.execute('SELECT id FROM users WHERE id=?',(member_id,)).fetchone())
         result=self.invited.post('/login',data={'_csrf':self.csrf(self.invited,'/login'),
-                           'email':'tenant@example.ch','password':'AReallySecurePassword123!'})
+                           'email':'tenant@example.example','password':'AReallySecurePassword123!'})
         self.assertEqual(result.headers['location'],'/login')
 
     def test_invitation_cannot_be_managed_by_other_business(self):
@@ -252,21 +252,21 @@ class NewBusinessWizardTests(unittest.TestCase):
         from app.billing import hash_password
         with db_connect(self.db) as con:
             con.execute('INSERT INTO users(email,full_name,password_hash,restricted_company_id) VALUES(?,?,?,?)',
-                        ('viewer@example.ch','Viewer',hash_password('ViewerPassword12345!'),1))
+                        ('viewer@example.example','Viewer',hash_password('ViewerPassword12345!'),1))
             vid=con.execute('SELECT last_insert_rowid()').fetchone()[0]
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,?,'viewer')",(vid,))
             con.commit()
         viewer=TestClient(self.app,follow_redirects=False)
         try:
             csrf=self.csrf(viewer,'/login')
-            r=viewer.post('/login',data={'_csrf':csrf,'email':'viewer@example.ch','password':'ViewerPassword12345!'})
+            r=viewer.post('/login',data={'_csrf':csrf,'email':'viewer@example.example','password':'ViewerPassword12345!'})
             self.assertEqual(r.status_code,303)
             csrf=self.csrf(viewer,'/dashboard')
             r=viewer.post('/team',data={'_csrf':csrf,'create_own_company':'1',
-                'email':'bad_invite@example.ch','password':'AnotherLongPassword12345!'})
+                'email':'bad_invite@example.example','password':'AnotherLongPassword12345!'})
             self.assertEqual(r.status_code,403)
             with db_connect(self.db) as con:
-                self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?',('bad_invite@example.ch',)).fetchone())
+                self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?',('bad_invite@example.example',)).fetchone())
         finally:
             viewer.close()
 
@@ -274,8 +274,8 @@ class NewBusinessWizardTests(unittest.TestCase):
         self.invite()
         result=self.owner.get('/team').text
         self.assertIn('Ausstehende eigene Geschäftseinrichtungen',result)
-        self.assertIn('tenant@example.ch',result)
-        self.assertNotIn('tenant@example.ch</strong></td>',result)
+        self.assertIn('tenant@example.example',result)
+        self.assertNotIn('tenant@example.example</strong></td>',result)
 
 
 class PreviousDBMigrationTest(unittest.TestCase):
@@ -284,7 +284,7 @@ class PreviousDBMigrationTest(unittest.TestCase):
             app=create_app(tmp)
             path=Path(tmp)/'rechnung.sqlite3'
             with db_connect(path) as con:
-                con.execute("INSERT INTO users(email,full_name,password_hash) VALUES('preserved@example.ch','A','hash')")
+                con.execute("INSERT INTO users(email,full_name,password_hash) VALUES('preserved@example.example','A','hash')")
                 con.execute("INSERT INTO companies(name) VALUES('Unveraendert GmbH')")
                 con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,1,'viewer')")
                 con.commit()

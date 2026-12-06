@@ -1,1 +1,10 @@
-{% extends 'base.html' %}{% block title %}Anmelden{% endblock %}{% block authcontent %}<div class="auth-box"><span class="eyebrow">ANMELDUNG</span><h1>Swiss-invoice-RX</h1><p>Anmeldung zur Rechnungs- und Geschäftsverwaltung.</p><form method="post" action="{{ ingress_prefix }}/login"><input type="hidden" name="_csrf" value="{{ csrf }}"><div class="field"><label>E-Mail-Adresse</label><input type="email" name="email" autocomplete="username" required autofocus placeholder="name@firma.ch"></div><div class="field"><label>Passwort</label><input type="password" name="password" autocomplete="current-password" required></div><button class="btn btn-primary btn-block">Sicher anmelden →</button></form><div class="auth-caption">Geschäftsdaten werden lokal in Home Assistant gespeichert.</div></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Anmelden{% endblock %}
+{% block authcontent %}
+<div class="auth-box"><span class="eyebrow">SWISS-INVOICE-RX</span><h1>Anmelden</h1><p>Anmeldung zur Geschäftsverwaltung.</p>
+<form method="post" action="{{ ingress_prefix }}/login"><input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="field"><label for="login-email">E-Mail-Adresse</label><input id="login-email" type="email" name="email" autocomplete="username" required autofocus></div>
+<div class="field"><label for="login-password">Passwort</label><input id="login-password" type="password" name="password" autocomplete="current-password" required></div>
+<button class="btn btn-primary btn-block">Anmelden</button></form>
+<div class="auth-caption">Lokale Datenspeicherung</div></div>
+{% endblock %}

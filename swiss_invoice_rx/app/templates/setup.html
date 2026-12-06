@@ -1,1 +1,13 @@
-{% extends 'base.html' %}{% block title %}Ersteinrichtung{% endblock %}{% block authcontent %}<div class="auth-box"><span class="eyebrow">ERSTEINRICHTUNG</span><h1>Geschäft einrichten</h1><p>Administratorkonto und erstes Geschäft anlegen. Die Daten werden lokal gespeichert.</p><form action="{{ ingress_prefix }}/setup" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><div class="field"><label>Geschäftsname</label><input name="company_name" required placeholder="Muster GmbH"></div><div class="field"><label>Name der verantwortlichen Person</label><input name="full_name" required placeholder="Vorname Nachname"></div><div class="field"><label>E-Mail</label><input name="email" type="email" required placeholder="name@firma.ch"></div><div class="field"><label>Passwort · mindestens 10 Zeichen</label><input type="password" minlength="10" name="password" required></div><div class="field"><label>Passwort wiederholen</label><input type="password" minlength="10" name="password2" required></div><button class="btn btn-primary btn-block">Geschäft einrichten →</button></form><div class="auth-caption">Einrichtung funktioniert vollständig ohne Internet.</div></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Ersteinrichtung{% endblock %}
+{% block authcontent %}
+<div class="auth-box"><span class="eyebrow">ERSTEINRICHTUNG</span><h1>Geschäft einrichten</h1><p>Ein Administratorkonto und das erste Geschäft anlegen.</p>
+<form action="{{ ingress_prefix }}/setup" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="field"><label for="setup-company">Geschäftsname</label><input id="setup-company" name="company_name" autocomplete="organization" required maxlength="120"></div>
+<div class="field"><label for="setup-name">Verantwortliche Person</label><input id="setup-name" name="full_name" autocomplete="name" required maxlength="120"></div>
+<div class="field"><label for="setup-email">E-Mail-Adresse</label><input id="setup-email" name="email" type="email" autocomplete="username" required maxlength="254"></div>
+<div class="field"><label for="setup-password">Passwort (mind. 10 Zeichen)</label><input id="setup-password" type="password" minlength="10" name="password" autocomplete="new-password" required></div>
+<div class="field"><label for="setup-confirm">Passwort wiederholen</label><input id="setup-confirm" type="password" minlength="10" name="password2" autocomplete="new-password" required></div>
+<button class="btn btn-primary btn-block">Geschäft einrichten</button></form>
+<div class="auth-caption">Die Einrichtung erfolgt lokal.</div></div>
+{% endblock %}

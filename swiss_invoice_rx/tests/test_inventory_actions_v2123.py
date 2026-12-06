@@ -7,7 +7,7 @@ from app.db import db_connect
 class ActionsTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.app=create_app(self.tmp.name); self.client=TestClient(self.app)
-        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Test Firma','email':'admin@example.ch','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
+        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Test Firma','email':'admin@example.example','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
         with closing(db_connect(self.app.state.db)) as c,c:
             c.executemany('INSERT INTO items(company_id,sku,name,category,cost,price,stock,track_stock) VALUES(1,?,?,?,?,?,?,?)',[('001','Filter','Filterartikel F','8.50','15.00','24',1),('002','Elektro','Elektroartikel E','2','4','-3',1),('003','Alt','Unterhalt U','2','5','5',0)])
     def tearDown(self): self.client.close(); self.tmp.cleanup()
@@ -63,9 +63,13 @@ class ActionsTests(unittest.TestCase):
         self.assertEqual(self.delete(rid).status_code,403)
         with closing(db_connect(self.app.state.db)) as c,c:
             c.execute("INSERT INTO companies(name) VALUES('Other')"); c.execute("UPDATE memberships SET role='admin',company_id=2")
+        # A revoked active company cannot silently fall back on a write request.
+        self.assertEqual(self.client.post(f'/inventory/{rid}/delete',data={'_csrf':token,'company_id':'2','revision':'0','confirm':'1'}).status_code,409)
+        self.client.get('/dashboard')
+        token=self.token()
         self.assertEqual(self.client.post(f'/inventory/{rid}/delete',data={'_csrf':token,'company_id':'2','revision':'0','confirm':'1'}).status_code,404)
         self.assertEqual(self.client.post('/items/1/stock/reset',data={'_csrf':token,'company_id':'2','expected_stock':'24','confirm':'1'}).status_code,404)
     def test_invoice_filter_present(self):
         html=self.client.get('/invoices/new').text
-        for value in ['id="item-category-filter"','item_search.js?v=2126','Elektroartikel E','Filterartikel F']:
+        for value in ['id="item-category-filter"','item_search.js?v=2.13.0','Elektroartikel E','Filterartikel F']:
             self.assertIn(value,html)

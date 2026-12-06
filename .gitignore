@@ -25,9 +25,6 @@ secrets.yml
 *.pfx
 *.sqlite
 *.sqlite-*
-*.sqlite3
-*.sqlite3-*
-*.db
 *.db-*
 *.mdb
 *.accdb
@@ -35,7 +32,6 @@ secrets.yml
 *.MDB
 *.ACCDB
 *.DBF
-*.zip
 *.ZIP
 *.bak
 *.csv
@@ -44,7 +40,6 @@ secrets.yml
 *.xls
 *.pdf
 *.PDF
-*.log
 Original_*.json
 WinOffice_*/
 /data/
@@ -54,3 +49,10 @@ WinOffice_*/
 **/backups/
 **/archive/
 **/migration_pending/
+# Private files and local workspaces
+*.sqlite*
+*.db*
+**/secrets.*
+**/.session_key
+**/options.json
+**/__pycache__/

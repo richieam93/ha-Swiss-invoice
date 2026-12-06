@@ -1,10 +1,31 @@
-const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
+(() => {
 'use strict';
+const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
 (() => {
   document.querySelector('#company-switch')?.addEventListener('change', e => e.target.form.submit());
-  document.querySelectorAll('[data-confirm]').forEach(el => el.addEventListener('click', e => {
-    if (!confirm(el.dataset.confirm)) e.preventDefault();
-  }));
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-confirm]');
+    if (el && !confirm(el.dataset.confirm)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  let fieldId = 0;
+  document.querySelectorAll('.field').forEach(field => {
+    const label = field.querySelector(':scope > label:not([for])');
+    const controls = [...field.querySelectorAll(':scope > input:not([type=hidden]), :scope > select, :scope > textarea')];
+    if (label && controls.length === 1 && !label.contains(controls[0])) {
+      const control = controls[0];
+      if (!control.id) control.id = 'field-auto-' + (++fieldId);
+      label.htmlFor = control.id;
+    }
+  });
+  // Clear tab-local drafts only after sign-out actually succeeded.
+  if (document.body.classList.contains('auth-page')) {
+    try {
+      for (let i=sessionStorage.length-1;i>=0;i--) {
+        const key=sessionStorage.key(i);
+        if (key && key.startsWith('swissrx:editor:')) sessionStorage.removeItem(key);
+      }
+    } catch (_) {}
+  }
 })();
 
 // Swiss-invoice-RX 1.9: globale Suchpalette, lokal und pro Geschaeft.
@@ -20,7 +41,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   function selectNext(step) {
     const links = options();
     if (!links.length) return;
-    active = (active + step + links.length) % links.length;
+    active = active < 0 ? (step > 0 ? 0 : links.length - 1) : (active + step + links.length) % links.length;
     links.forEach((a,i) => a.classList.toggle('is-selected',i===active));
     links[active].scrollIntoView({block:'nearest'});
   }
@@ -68,11 +89,11 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   input.addEventListener('input',()=>{clearTimeout(timer); const text=input.value.trim(); const serial=++requestSerial; timer=setTimeout(()=>{if(serial===requestSerial)load(text);},150);});
   input.addEventListener('keydown',event=>{
     if (event.key==='ArrowDown'||event.key==='ArrowUp') {event.preventDefault();selectNext(event.key==='ArrowDown'?1:-1);}
-    if (event.key==='Enter' && active>=0) {event.preventDefault(); window.location.assign(options()[active].href);}
+    if (event.key==='Enter' && active>=0 && options()[active]) {event.preventDefault(); window.location.assign(options()[active].href);}
   });
   document.addEventListener('keydown',event=>{
     if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k') {event.preventDefault();openSearch();}
-    if (event.key==='/'&&!dialog.open&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) {event.preventDefault();openSearch();}
+    if (event.key==='/'&&!dialog.open&&!document.querySelector('dialog[open]')&&!document.activeElement?.isContentEditable&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) {event.preventDefault();openSearch();}
   });
 
 })();
@@ -110,6 +131,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   if (!toggle||!sidebar||!backdrop) return;
   function show(open){
     sidebar.classList.toggle('is-open',open);
+    sidebar.inert = !open && window.matchMedia('(max-width:870px)').matches;
+    document.querySelector('.main-column').inert = open;
     backdrop.hidden=!open;
     backdrop.classList.toggle('is-visible',open);
     toggle.setAttribute('aria-expanded',String(open));
@@ -118,6 +141,8 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     if(open) sidebar.querySelector('.work-switch select')?.focus();
     else toggle.focus();
   }
+  const mobile=window.matchMedia('(max-width:870px)');
+  sidebar.inert=mobile.matches;
   toggle.addEventListener('click',()=>show(!sidebar.classList.contains('is-open')));
   backdrop.addEventListener('click',()=>show(false));
   sidebar.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',()=>show(false)));
@@ -126,6 +151,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   });
   window.matchMedia('(min-width:871px)').addEventListener?.('change',e=>{
     if(e.matches&&sidebar.classList.contains('is-open'))show(false);
+    sidebar.inert=!e.matches&&!sidebar.classList.contains('is-open');
   });
 })();
 
@@ -169,7 +195,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
 
   const groups = Array.from(sidebar.querySelectorAll('details.nav-group'));
   const activeLink = Array.from(sidebar.querySelectorAll('.nav-link')).find(link => link.dataset.navKey === target);
-  const storageKey = 'helvetic-sidebar-v21-' + (sidebar.dataset.userId || 'default');
+  const storageKey = 'swissrx-sidebar-' + (sidebar.dataset.storageScope || 'default');
   let previous = {};
   try { previous = JSON.parse(localStorage.getItem(storageKey) || '{}'); }
   catch (_) { previous = {}; }
@@ -211,4 +237,6 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
       else if (dirty) dirty = false;
     });
   });
+})();
+
 })();

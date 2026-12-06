@@ -10,7 +10,7 @@ class StudioDashboardTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.app=create_app(self.tmp.name)
         self.c=TestClient(self.app,follow_redirects=True)
-        self.c.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Testwerk AG','email':'test@example.ch','full_name':'Test','password':'SuperGeheim2026!','password2':'SuperGeheim2026!'})
+        self.c.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Testwerk AG','email':'test@example.example','full_name':'Test','password':'SuperGeheim2026!','password2':'SuperGeheim2026!'})
     def tearDown(self):
         self.c.close(); self.tmp.cleanup()
     def csrf(self,path='/templates'):

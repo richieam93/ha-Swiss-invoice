@@ -29,7 +29,7 @@ class PdfBrandingTests(unittest.TestCase):
         self.client=TestClient(create_app(self.root),follow_redirects=False)
         response=self.client.post('/setup',data={
             '_csrf':self.csrf('/setup'),'company_name':'Nord AG',
-            'full_name':'Hauptadministrator','email':'admin@example.ch',
+            'full_name':'Hauptadministrator','email':'admin@example.example',
             'password':'EinSicheresPasswort123!','password2':'EinSicheresPasswort123!'})
         self.assertEqual(response.status_code,303)
         self.upload_brand((200,20,30))

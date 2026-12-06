@@ -7,7 +7,7 @@ from app.db import db_connect
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.app=create_app(self.tmp.name); self.client=TestClient(self.app)
-        self.client.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Test Firma','email':'admin@example.ch','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
+        self.client.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Test Firma','email':'admin@example.example','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
         with closing(db_connect(self.app.state.db)) as c, c:
             c.executemany('INSERT INTO items(company_id,sku,name,kind,cost,price,stock,track_stock,active,unit,lagerort) VALUES(1,?,?,?,?,?,?,?,?,?,?)',[
               ('0007','Kugellager','product','8.50','15.00','24',1,1,'Stk.','A'),('0008','=TEST','product','2.00','4.00','-3',1,1,'m','B'),('0009','Service','service','100','150','0',0,1,'h',''),('0010','Archiv','product','3','5','2',1,0,'Stk.','B'),('0011','Archiv leer','product','2','5','0',1,0,'Stk.','B')])

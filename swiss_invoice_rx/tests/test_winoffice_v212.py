@@ -15,7 +15,7 @@ def bundle():
 class WinOfficeTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.app=create_app(self.tmp.name);self.client=TestClient(self.app)
-        self.client.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Test Firma','email':'admin@example.ch','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
+        self.client.post('/setup',data={'_csrf':self.csrf('/setup'),'company_name':'Test Firma','email':'admin@example.example','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
     def tearDown(self): self.client.close(); self.tmp.cleanup()
     def csrf(self,path='/import/winoffice'):
         return re.search(r'name="_csrf" value="([a-f0-9]+)"',self.client.get(path).text).group(1)

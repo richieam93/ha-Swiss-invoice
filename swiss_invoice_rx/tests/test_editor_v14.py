@@ -19,7 +19,7 @@ class EditorVersion14Tests(unittest.TestCase):
         self.client=TestClient(create_app(self.tmp.name),follow_redirects=True)
         self.client.get('/setup')
         self.client.post('/setup',data={
-            '_csrf':self.token('/setup'),'company_name':'Test GmbH','email':'test@example.ch',
+            '_csrf':self.token('/setup'),'company_name':'Test GmbH','email':'test@example.example',
             'full_name':'Test Person','password':'SehrSicheresPasswort_13','password2':'SehrSicheresPasswort_13'})
         self.client.post('/settings',data={
             '_csrf':self.token('/settings'),'name':'Test GmbH','street':'Bahnhofplatz','building':'1',
@@ -139,7 +139,7 @@ class Migration14Tests(unittest.TestCase):
             initialize(path)
             con=db_connect(path)
             try:
-                con.execute("INSERT INTO users(email,password_hash,full_name) VALUES('a@b.ch','hash','A')")
+                con.execute("INSERT INTO users(email,password_hash,full_name) VALUES('a@b.example','hash','A')")
                 con.execute("INSERT INTO companies(name) VALUES('ALT GmbH')")
                 con.execute("INSERT INTO customers(company_id,name) VALUES(1,'Bestehender Kunde')")
                 con.execute("INSERT INTO invoices(company_id,kind,number,customer_id,invoice_date,due_date) VALUES(1,'invoice','ALT-200',1,'2026-11-07','2026-11-30')")

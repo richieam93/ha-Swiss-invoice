@@ -22,7 +22,7 @@ class LibraryV17Tests(unittest.TestCase):
         self.client.get('/setup')
         self.client.post('/setup',data={
             '_csrf':self.token('/setup'),'company_name':'Design Test AG',
-            'email':'studio@example.ch','full_name':'Administrator',
+            'email':'studio@example.example','full_name':'Administrator',
             'password':'TestPasswort2026!','password2':'TestPasswort2026!'})
 
     def tearDown(self):

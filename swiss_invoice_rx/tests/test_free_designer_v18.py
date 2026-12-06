@@ -71,7 +71,7 @@ class WebDesignerV18Tests(unittest.TestCase):
         self.client=TestClient(create_app(self.path),follow_redirects=True)
         self.client.post('/setup',data={
             '_csrf':self.csrf('/setup'),'company_name':'Designer AG',
-            'email':'admin@example.ch','full_name':'Admin',
+            'email':'admin@example.example','full_name':'Admin',
             'password':'SuperGeheim2026!','password2':'SuperGeheim2026!'})
 
     def tearDown(self):

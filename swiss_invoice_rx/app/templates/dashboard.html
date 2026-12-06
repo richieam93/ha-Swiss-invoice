@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block title %}Dashboard{% endblock %}{% block content %}
 <div class="dashboard-v24">
 <section class="dashboard-hero">
- <div class="dashboard-identity">{% if company_app_logo %}<img src="{{ ingress_prefix }}/media/app-logo" alt="Logo {{ active_company.name }}">{% endif %}<div><span class="eyebrow">GESCHÄFTSÜBERSICHT · {{ today }}</span><h1>Dashboard</h1><p>{{ active_company.name }} · Dein Geschäft auf einen Blick</p></div></div>
+ <div class="dashboard-identity">{% if company_app_logo %}<img src="{{ ingress_prefix }}/media/app-logo" alt="Logo {{ active_company.name }}">{% endif %}<div><span class="eyebrow">GESCHÄFTSÜBERSICHT · {{ today }}</span><h1>Dashboard</h1><p>{{ active_company.name }} · Geschäftsübersicht</p></div></div>
  <div class="page-actions"><div class="dashboard-currency" role="group" aria-label="Auswertungswährung">{% for cur in ('CHF','EUR') %}<a class="btn btn-sm {% if selected_currency==cur %}btn-primary{% endif %}" {% if selected_currency==cur %}aria-current="true"{% endif %} href="{{ ingress_prefix }}/dashboard?currency={{ cur }}">{{ cur }}</a>{% endfor %}</div>{% if active_company.role!='viewer' %}<a class="btn btn-primary" href="{{ ingress_prefix }}/invoices/new">＋ Neue Rechnung</a>{% endif %}</div>
 </section>
 <div class="cards dashboard-finance">

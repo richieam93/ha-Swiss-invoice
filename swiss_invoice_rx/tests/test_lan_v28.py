@@ -25,12 +25,12 @@ class LanAccessTests(unittest.TestCase):
                         self.assertEqual(index.headers['location'], '/setup')
                         setup = await c.get('/setup')
                         self.assertEqual(setup.status_code, 200)
-                        self.assertIn('href="/static/app.css?v=21212"', setup.text)
+                        self.assertIn('href="/static/app.css?v=2.13.0"', setup.text)
                         self.assertIn('action="/setup"', setup.text)
                         csrf = re.search(r'name="_csrf" value="([a-z0-9]+)"', setup.text).group(1)
                         created = await c.post('/setup', data={
                             '_csrf': csrf, 'company_name': 'Heimnetz AG',
-                            'full_name': 'Administrator', 'email': 'lan@example.ch',
+                            'full_name': 'Administrator', 'email': 'lan@example.example',
                             'password': 'SicheresPasswort987!', 'password2': 'SicheresPasswort987!'
                         })
                         self.assertEqual(created.status_code, 303)
@@ -52,7 +52,7 @@ class LanAccessTests(unittest.TestCase):
                         self.assertEqual(login.status_code, 200)
                         csrf = re.search(r'name="_csrf" value="([a-z0-9]+)"', login.text).group(1)
                         entered = await c.post('/login', data={
-                            '_csrf': csrf, 'email': 'lan@example.ch', 'password': 'SicheresPasswort987!'
+                            '_csrf': csrf, 'email': 'lan@example.example', 'password': 'SicheresPasswort987!'
                         })
                         self.assertEqual(entered.status_code, 303)
                         self.assertEqual(entered.headers['location'], '/dashboard')

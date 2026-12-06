@@ -20,7 +20,7 @@ class CompanyRoleTests(unittest.TestCase):
         self.client.get('/setup')
         response = self.client.post('/setup', data={
             '_csrf': self.csrf(), 'company_name': 'Firma Eins AG',
-            'email': 'owner@example.ch', 'full_name': 'Inhaber',
+            'email': 'owner@example.example', 'full_name': 'Inhaber',
             'password': 'SicheresPasswort!2026', 'password2': 'SicheresPasswort!2026'
         })
         self.assertEqual(response.status_code, 200)
@@ -48,13 +48,13 @@ class CompanyRoleTests(unittest.TestCase):
         return self.client.post('/company/switch', data={
             '_csrf': self.csrf(), 'company_id': str(company_id)})
 
-    def create_limited_admin(self, cid=2, email='leitung@example.ch'):
+    def create_limited_admin(self, cid=2, email='leitung@example.example'):
         return self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': str(cid),
             'email': email, 'full_name': 'Geschaeftsleitung', 'role': 'admin',
             'password': 'EinSehrSicheresPasswort2026'})
 
-    def login_as(self, email='leitung@example.ch', pwd='EinSehrSicheresPasswort2026'):
+    def login_as(self, email='leitung@example.example', pwd='EinSehrSicheresPasswort2026'):
         self.client.post('/logout', data={'_csrf': self.csrf()})
         response = self.client.post('/login', data={
             '_csrf': self.csrf(), 'email': email, 'password': pwd})
@@ -71,7 +71,7 @@ class CompanyRoleTests(unittest.TestCase):
         response = self.create_limited_admin(2)
         self.assertIn('Geschaeftsleitung', response.text)
         with closing(db_connect(self.db)) as con:
-            u = con.execute('SELECT * FROM users WHERE email=?', ('leitung@example.ch',)).fetchone()
+            u = con.execute('SELECT * FROM users WHERE email=?', ('leitung@example.example',)).fetchone()
             self.assertEqual(u['restricted_company_id'], 2)
             self.assertEqual(u['is_superadmin'], 0)
             memberships = con.execute('SELECT company_id,role FROM memberships WHERE user_id=?', (u['id'],)).fetchall()
@@ -108,7 +108,7 @@ class CompanyRoleTests(unittest.TestCase):
         self.assertNotIn('Firma Eins', team_html)
         self.assertEqual(self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': '1',
-            'email': 'forbidden@example.ch', 'role': 'admin', 'password': 'Sicheres!12345678'
+            'email': 'forbidden@example.example', 'role': 'admin', 'password': 'Sicheres!12345678'
         }).status_code, 403)
         self.assertEqual(self.client.post('/team/1/role', data={
             '_csrf': self.csrf(), 'role': 'viewer'}).status_code, 403)
@@ -116,12 +116,12 @@ class CompanyRoleTests(unittest.TestCase):
             '_csrf': self.csrf()}).status_code, 403)
         response = self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': '2',
-            'email': 'helper@example.ch', 'full_name': 'Assistent',
+            'email': 'helper@example.example', 'full_name': 'Assistent',
             'role': 'editor', 'password': 'Sicheres!12345678'})
         self.assertIn('Zugang gespeichert', response.text)
         with closing(db_connect(self.db)) as con:
-            self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?', ('forbidden@example.ch',)).fetchone())
-            helper = con.execute('SELECT id,restricted_company_id FROM users WHERE email=?', ('helper@example.ch',)).fetchone()
+            self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?', ('forbidden@example.example',)).fetchone())
+            helper = con.execute('SELECT id,restricted_company_id FROM users WHERE email=?', ('helper@example.example',)).fetchone()
             self.assertEqual(helper['restricted_company_id'], 2)
             self.assertEqual(con.execute('SELECT role FROM memberships WHERE user_id=?',
                                          (helper['id'],)).fetchone()['role'], 'editor')
@@ -130,7 +130,7 @@ class CompanyRoleTests(unittest.TestCase):
         self.owner_adds_second_company()
         self.create_limited_admin(2)
         with closing(db_connect(self.db)) as con:
-            uid = con.execute('SELECT id FROM users WHERE email=?', ('leitung@example.ch',)).fetchone()['id']
+            uid = con.execute('SELECT id FROM users WHERE email=?', ('leitung@example.example',)).fetchone()['id']
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,?,'admin')", (uid,))
             con.commit()
         self.login_as()
@@ -138,22 +138,22 @@ class CompanyRoleTests(unittest.TestCase):
         self.assertNotIn('Firma Eins', self.client.get('/team').text)
         self.assertEqual(self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': '1',
-            'role': 'admin', 'email': 'hijack@example.ch',
+            'role': 'admin', 'email': 'hijack@example.example',
             'password': 'Sicheres!12345678'}).status_code, 403)
         with closing(db_connect(self.db)) as con:
-            self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?', ('hijack@example.ch',)).fetchone())
+            self.assertIsNone(con.execute('SELECT id FROM users WHERE email=?', ('hijack@example.example',)).fetchone())
 
     def test_existing_multi_business_account_not_silently_restricted(self):
         self.owner_adds_second_company()
         with closing(db_connect(self.db)) as con:
             from app.billing import hash_password
             uid=con.execute('INSERT INTO users(email,full_name,password_hash) VALUES(?,?,?)',
-                            ('old@example.ch', 'Alt', hash_password('AltSicheresPasswort!'))).lastrowid
+                            ('old@example.example', 'Alt', hash_password('AltSicheresPasswort!'))).lastrowid
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,?,'viewer')", (uid,))
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(2,?,'viewer')", (uid,))
             con.commit()
         response=self.client.post('/team', data={
-            '_csrf': self.csrf(), 'company_id': '2', 'email': 'old@example.ch',
+            '_csrf': self.csrf(), 'company_id': '2', 'email': 'old@example.example',
             'role': 'admin'})
         self.assertIn('bereits ein anderes Geschaeft', response.text)
         with closing(db_connect(self.db)) as con:
@@ -161,7 +161,7 @@ class CompanyRoleTests(unittest.TestCase):
             self.assertEqual(con.execute('SELECT role FROM memberships WHERE user_id=? AND company_id=2', (uid,)).fetchone()[0], 'viewer')
         # Only the owner may explicitly permit several company memberships.
         response=self.client.post('/team', data={
-            '_csrf': self.csrf(), 'company_id': '2', 'email': 'old@example.ch',
+            '_csrf': self.csrf(), 'company_id': '2', 'email': 'old@example.example',
             'role': 'admin', 'multi_company': '1'})
         self.assertIn('Zugang gespeichert', response.text)
         with closing(db_connect(self.db)) as con:
@@ -172,7 +172,7 @@ class CompanyRoleTests(unittest.TestCase):
         self.owner_adds_second_company()
         self.create_limited_admin(2)
         with closing(db_connect(self.db)) as con:
-            uid = con.execute('SELECT id FROM users WHERE email=?', ('leitung@example.ch',)).fetchone()['id']
+            uid = con.execute('SELECT id FROM users WHERE email=?', ('leitung@example.example',)).fetchone()['id']
         response=self.client.post(f'/team/{uid}/move', data={
             '_csrf': self.csrf(), 'company_id': '1'})
         self.assertIn('sicher in das ausgewaehlte Geschaeft verschoben',response.text)
@@ -194,7 +194,7 @@ class CompanyRoleTests(unittest.TestCase):
             '_csrf': self.csrf(), 'company_id':'1'}).status_code,403)
         self.assertEqual(self.client.post('/team',data={
             '_csrf': self.csrf(), 'company_id':'2',
-            'email':'owner@example.ch','role':'viewer'}).status_code,403)
+            'email':'owner@example.example','role':'viewer'}).status_code,403)
         self.assertNotIn('Mehrere Geschäftszugriffe ausdrücklich erlauben',self.client.get('/team').text)
 
     def test_migration_of_old_users_table_is_additive(self):
@@ -202,7 +202,7 @@ class CompanyRoleTests(unittest.TestCase):
             path=Path(old_dir)/'rechnung.sqlite3'
             with sqlite3.connect(path) as con:
                 con.execute('CREATE TABLE users(id INTEGER PRIMARY KEY,email TEXT NOT NULL,full_name TEXT NOT NULL,password_hash TEXT NOT NULL,is_superadmin INTEGER DEFAULT 0,active INTEGER DEFAULT 1)')
-                con.execute("INSERT INTO users(email,full_name,password_hash) VALUES('old@example.ch','Alt','hash')")
+                con.execute("INSERT INTO users(email,full_name,password_hash) VALUES('old@example.example','Alt','hash')")
                 con.execute('PRAGMA user_version=10')
             initialize(path)
             with closing(db_connect(path)) as con:

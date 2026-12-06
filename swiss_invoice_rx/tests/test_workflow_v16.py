@@ -20,7 +20,7 @@ class Workflow16Tests(unittest.TestCase):
         self.client = TestClient(create_app(self.root), follow_redirects=True)
         self.client.post('/setup', data={
             '_csrf': self.token('/setup'), 'company_name': 'Alpenlicht AG',
-            'email': 'admin@example.ch', 'full_name': 'Administrator',
+            'email': 'admin@example.example', 'full_name': 'Administrator',
             'password': 'Passwort!2026Sicher', 'password2': 'Passwort!2026Sicher'})
         self.client.post('/settings', data={
             '_csrf': self.token('/settings'), 'name': 'Alpenlicht AG',

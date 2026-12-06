@@ -18,7 +18,7 @@ class EditorQrTests(unittest.TestCase):
         self.client = TestClient(create_app(self.tmp.name),follow_redirects=True)
         token = self._token('/setup')
         response = self.client.post('/setup',data={
-            '_csrf':token,'company_name':'Alpen GmbH','email':'admin@example.ch',
+            '_csrf':token,'company_name':'Alpen GmbH','email':'admin@example.example',
             'full_name':'Test Admin','password':'SicheresPasswort123',
             'password2':'SicheresPasswort123'})
         self.assertEqual(response.status_code,200)
@@ -189,13 +189,13 @@ class EditorQrTests(unittest.TestCase):
         self.assertEqual(self.client.post('/qr-test',data={'amount':'10'}).status_code,403)
         # A member with viewer access must not see bank configuration.
         self.client.post('/team',data={'_csrf':self._token(),
-                                       'email':'viewer@example.ch','full_name':'Viewer User',
+                                       'email':'viewer@example.example','full_name':'Viewer User',
                                        'password':'ViewerPasswort123','role':'viewer'})
         second=TestClient(create_app(self.tmp.name),follow_redirects=False)
         try:
             second.get('/login')
             token=re.search(r'name="_csrf"[^>]*value="([a-f0-9]+)"',second.get('/login').text).group(1)
-            second.post('/login',data={'_csrf':token,'email':'viewer@example.ch','password':'ViewerPasswort123'})
+            second.post('/login',data={'_csrf':token,'email':'viewer@example.example','password':'ViewerPasswort123'})
             self.assertEqual(second.get('/qr-test').status_code,403)
         finally:second.close()
 

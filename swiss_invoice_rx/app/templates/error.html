@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}{{ error_title }}{% endblock %}
+{% macro error_panel() %}<div class="error-panel card"><span class="eyebrow">{{ error_code }}</span><h1>{{ error_title }}</h1><p>{{ error_message }}</p><a class="btn btn-primary" href="{{ ingress_prefix }}/">Zur Übersicht</a></div>{% endmacro %}
+{% block content %}{{ error_panel() }}{% endblock %}
+{% block authcontent %}{{ error_panel() }}{% endblock %}

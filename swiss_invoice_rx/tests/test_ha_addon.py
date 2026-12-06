@@ -36,7 +36,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('richieam93/ha-Swiss-invoice', repo['url'])
         self.assertEqual(cfg['slug'], HERE.name)
         self.assertEqual(cfg['name'], 'Swiss-invoice-RX')
-        self.assertEqual(cfg['version'], '2.12.12')
+        self.assertEqual(cfg['version'], '2.13.0')
         self.assertTrue(cfg['ingress'])
         self.assertEqual(cfg['ingress_port'], 8765)
         self.assertFalse(cfg['panel_admin'])
@@ -124,12 +124,12 @@ class IngressTests(unittest.TestCase):
                         page=await c.get('/setup')
                         self.assertEqual(page.status_code,200)
                         self.assertIn(f'action="{PREFIX}/setup"',page.text)
-                        self.assertIn(f'href="{PREFIX}/static/app.css?v=21212"',page.text)
+                        self.assertIn(f'href="{PREFIX}/static/app.css?v=2.13.0"',page.text)
                         self.assertEqual(page.headers['x-frame-options'],'SAMEORIGIN')
                         self.assertIn("frame-ancestors 'self'",page.headers['content-security-policy'])
                         csrf=re.search(r'name="_csrf" value="([a-z0-9]+)"',page.text).group(1)
                         submit=await c.post('/setup',data={'_csrf':csrf, 'company_name':'QR AG',
-                            'full_name':'Administrator', 'email':'boss@example.ch',
+                            'full_name':'Administrator', 'email':'boss@example.example',
                             'password':'Passwort12345!', 'password2':'Passwort12345!'})
                         self.assertEqual(submit.status_code,303,submit.text[:200])
                         self.assertEqual(submit.headers['location'],PREFIX+'/settings')

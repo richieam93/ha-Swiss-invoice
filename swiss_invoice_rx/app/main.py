@@ -24,8 +24,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, UnidentifiedImageError
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
+from .version import VERSION
 from .db import initialize, transaction, one, allrows, audit, db_connect, next_user_id, next_company_id
 from .business_profile import BUSINESS_TYPES, parse_profile
 from .billing import (dec, cents, money, num, percent, hash_password, check_password, discount_details,
@@ -51,10 +53,11 @@ from .branding import (uploaded_logo, save_company_logo, save_site_logo,
 HERE = Path(__file__).resolve().parent
 DEFAULT_DIR = HERE.parent / 'storage'
 TEMPLATES = Jinja2Templates(directory=str(HERE / 'templates'))
+TEMPLATES.env.globals['app_version'] = VERSION
 TEMPLATES.env.filters['money'] = money
 TEMPLATES.env.filters['status_label'] = lambda v: {
     'draft':'Entwurf','sent':'Offen / Versendet','partial':'Teilbezahlt',
-    'paid':'Bezahlt','overdue':'Ueberfaellig','cancelled':'Storniert'}.get(v,v)
+    'paid':'Bezahlt','overdue':'Überfällig','cancelled':'Storniert'}.get(v,v)
 TEMPLATES.env.filters['kind_label'] = lambda v: {
     'invoice':'Rechnung','quote':'Offerte','credit':'Gutschrift'}.get(v,v)
 
@@ -135,7 +138,9 @@ def create_app(data_dir=None):
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
             "script-src 'self'; connect-src 'self'; " +
             ("frame-src 'self' blob:; " if request.url.path in ('/templates','/templates/designer') else "") + "frame-ancestors " + ("'self'" if allow_same_origin else "'none'") + "; base-uri 'self'; form-action 'self'")
-        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Cache-Control'] = ('public, max-age=86400' if request.url.path.startswith('/static/')
+                                              and request.query_params.get('v') == VERSION and response.status_code in (200, 304)
+                                              else 'no-store')
         return response
 
     def notify(request, message, category='success'):
@@ -176,7 +181,7 @@ def create_app(data_dir=None):
                 raise HTTPException(403, 'Kein Unternehmen zugeordnet')
             company = next((x for x in memberships if x['id'] == cid), memberships[0])
             if cid != company['id']:
-                if cid is not None and request.method not in ('GET','HEAD','OPTIONS') and not one(con,"SELECT 1 FROM companies WHERE id=? AND archived_at=''",(cid,)):
+                if cid is not None and request.method not in ('GET','HEAD','OPTIONS'):
                     raise HTTPException(409,'Geschäft nicht mehr verfügbar. Bitte Seite neu laden.')
                 request.session['cid'] = company['id']
         if {'viewer':0,'editor':1,'admin':2}[company['role']] < {'viewer':0,'editor':1,'admin':2}[role]:
@@ -214,16 +219,40 @@ def create_app(data_dir=None):
             'document_logo_available':bool(document_logo_path(root, selected_company)),
             'site_login_logo':bool(site_logo_path(root)),
             'ingress_prefix':getattr(request.state, 'ingress_prefix', ''),
-            'today':date.today().isoformat(), 'year':date.today().year, **context
+            'today':date.today().isoformat(), 'year':date.today().year,
+            'storage_scope': hmac.new(secret_key.encode(), f"browser-storage:{user['id']}:{user['session_nonce']}".encode(), hashlib.sha256).hexdigest()[:24] if user else '', **context
         })
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request, exc):
+        from fastapi.exception_handlers import http_exception_handler
+        # Machine clients, downloads and redirects retain the normal FastAPI response.
+        path = request.url.path
+        if (exc.status_code not in (400, 403, 404, 409, 422) or
+                'text/html' not in request.headers.get('accept', '') or
+                path.startswith(('/api/', '/media/', '/static/')) or
+                path.endswith(('.pdf', '.csv', '.zip', '.json'))):
+            return await http_exception_handler(request, exc)
+        titles = {400: 'Ungültige Anfrage', 403: 'Kein Zugriff', 404: 'Nicht gefunden',
+                  409: 'Änderung nicht möglich', 422: 'Eingaben prüfen'}
+        response = view(request, 'error.html', error_code=exc.status_code,
+                        error_title=titles[exc.status_code],
+                        error_message=exc.detail if isinstance(exc.detail, str) else 'Die Anfrage konnte nicht verarbeitet werden.')
+        response.status_code = exc.status_code
+        return response
 
     async def form(request):
         data = await request.form()
         token = str(data.get('_csrf',''))
         expected = str(request.session.get('csrf',''))
-        if not expected or not hmac.compare_digest(token, expected):
+        if not expected or len(token) != len(expected) or not hmac.compare_digest(token.encode('utf-8'), expected.encode('utf-8')):
             await data.close()
-            raise HTTPException(403, 'Ungueltiges Sicherheits-Token. Seite neu laden.')
+            raise HTTPException(403, 'Ungültiges Sicherheits-Token. Seite neu laden.')
+        # A form opened before a company switch must never write to the new company.
+        scope = data.get('_company_scope')
+        if scope is not None and str(scope) != str(request.session.get('cid', '')):
+            await data.close()
+            raise HTTPException(409, 'Geschäft gewechselt. Bitte Seite neu laden.')
         return data
 
     def fetch(con, tab, cid, rid):
@@ -295,6 +324,8 @@ def create_app(data_dir=None):
             raise ValueError('Bild zu gross (maximal 5 MB)')
         try:
             image = Image.open(file)
+            if image.width * image.height > 25_000_000:
+                raise ValueError('Bildauflösung zu gross (maximal 25 Megapixel)')
             image.verify()
             file.seek(0)
             image = Image.open(file)

@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 export SWISS_INVOICE_DATA_DIR=/data
 export SWISS_INVOICE_INGRESS=1

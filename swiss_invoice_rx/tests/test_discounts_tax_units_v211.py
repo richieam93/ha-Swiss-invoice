@@ -23,7 +23,7 @@ class DiscountTaxUnitTests(unittest.TestCase):
         self.client=TestClient(create_app(self.root), follow_redirects=True)
         result=self.client.post('/setup',data={
             '_csrf':self.csrf('/setup'),'company_name':'Musterbetrieb GmbH',
-            'email':'admin@example.ch','full_name':'Administrator',
+            'email':'admin@example.example','full_name':'Administrator',
             'password':'SehrSicher!2026XY','password2':'SehrSicher!2026XY',
         })
         self.assertEqual(result.status_code,200,result.text[:250])

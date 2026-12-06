@@ -20,7 +20,7 @@ class AllRegisters20Tests(unittest.TestCase):
         self.db=self.root/'rechnung.sqlite3'
         token=re.search(r'name="_csrf" value="([0-9a-f]+)"', self.client.get('/setup').text).group(1)
         r=self.client.post('/setup',data={'_csrf':token,'company_name':'Alpenland AG',
-            'email':'admin@alpen.ch','full_name':'Admin','password':'SehrSicher!2026Test',
+            'email':'admin@alpen.example','full_name':'Admin','password':'SehrSicher!2026Test',
             'password2':'SehrSicher!2026Test'})
         self.assertEqual(r.status_code,200)
 
@@ -217,7 +217,7 @@ class AllRegisters20Tests(unittest.TestCase):
     def test_team_role_change_last_admin_guard_and_editor_access(self):
         with transaction(self.db,True) as con:
             uid=con.execute('INSERT INTO users(email,full_name,password_hash) VALUES(?,?,?)',
-                ('team@alpen.ch','Team',hash_password('TeamPasswort!123'))).lastrowid
+                ('team@alpen.example','Team',hash_password('TeamPasswort!123'))).lastrowid
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,?,'viewer')",(uid,))
         t=self.csrf()
         self.assertEqual(self.client.post('/team/1/role',data={'_csrf':t,'role':'viewer'}).status_code,409)
@@ -233,7 +233,7 @@ class AllRegisters20Tests(unittest.TestCase):
                     '/qr-test','/team','/activity','/backup','/systemcheck','/help'):
             res=self.client.get(url)
             self.assertEqual(res.status_code,200,f'{url}: {res.text[:100]}')
-            self.assertIn('Swiss-invoice-RX 2.12.12',res.text)
+            self.assertIn('Swiss-invoice-RX 2.13.0',res.text)
         self.assertIn('einfach nutzen',self.client.get('/help').text)
 
 if __name__=='__main__':

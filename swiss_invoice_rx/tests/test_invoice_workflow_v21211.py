@@ -9,7 +9,7 @@ class InvoiceWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
         self.client=TestClient(create_app(self.root))
-        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Beispielfirma AG','email':'owner@example.ch','full_name':'Testkonto','password':'TestPasswort!123456','password2':'TestPasswort!123456'})
+        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Beispielfirma AG','email':'owner@example.example','full_name':'Testkonto','password':'TestPasswort!123456','password2':'TestPasswort!123456'})
         self.client.post('/customers/save',data={'_csrf':self.token(),'name':'Beispielkunde AG','street':'Musterstrasse','building':'1','zip':'3000','city':'Bern','country':'CH'})
         self.client.post('/items/save',data={'_csrf':self.token(),'name':'Testartikel','sku':'SKU-TEST-001','kind':'product','price':'20','cost':'10','stock':'0','track_stock':'1','description':'Standardtext'})
     def tearDown(self): self.client.close();self.tmp.cleanup()

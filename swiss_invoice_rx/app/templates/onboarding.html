@@ -7,7 +7,7 @@
   <p>Die Einrichtung erstellt ein unabhängiges Geschäft mit vollständigen Verwaltungsrechten. Daten anderer Geschäfte bleiben getrennt.</p>
   <div class="onboard-progress-track" aria-hidden="true"><span id="onboard-progress-bar"></span></div>
   <form id="onboard-form" action="{{ ingress_prefix }}/onboarding" method="post" enctype="multipart/form-data">
-    <input name="_csrf" type="hidden" value="{{ csrf }}">
+    <input name="_csrf" type="hidden" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
     <section class="onboard-step" data-step="0">
       <h2>1. Welche Art von Geschäft?</h2>
       <p class="small-help">Die Geschäftsart bleibt später unter Firmendaten änderbar.</p>
@@ -47,7 +47,7 @@
       <h2>4. Zahlungen &amp; MWST</h2>
       <p class="small-help">Bankdaten sind optional und können später ergänzt werden. Für QR-Zahlteile ist eine gültige IBAN erforderlich.</p>
       <div class="form-grid">
-        <div class="field span-2"><label>IBAN / QR-IBAN</label><input name="iban" placeholder="CH93 0076 2011 6238 5295 7" spellcheck="false"></div>
+        <div class="field span-2"><label>IBAN / QR-IBAN</label><input name="iban" placeholder="CH …" spellcheck="false"></div>
         <div class="field"><label>QR-Referenz</label><select name="qr_reference_type"><option value="AUTO">Automatisch (empfohlen)</option><option value="SCOR">SCOR – normale IBAN</option><option value="QRR">QRR – QR-IBAN</option><option value="NON">Ohne Referenz</option></select></div>
         <div class="field"><label>Währung</label><select name="currency"><option value="CHF">CHF</option><option value="EUR">EUR</option></select></div>
         <div class="field"><label>Zahlungsziel (Tage)</label><input type="number" name="default_due_days" value="30" min="0" max="365" step="1"></div>
@@ -60,7 +60,7 @@
     </section>
     <div class="onboard-actions"><button type="button" class="btn" id="onboard-back">← Zurück</button><button type="button" class="btn btn-primary" id="onboard-next">Weiter →</button><button type="submit" class="btn btn-primary" id="onboard-finish">Eigenes Geschäft erstellen ✓</button></div>
   </form>
-  <form action="{{ ingress_prefix }}/logout" method="post" class="onboard-logout"><input name="_csrf" type="hidden" value="{{ csrf }}"><button class="logout-btn" type="submit">Abmelden und später fortfahren</button></form>
+  <form action="{{ ingress_prefix }}/logout" method="post" class="onboard-logout"><input name="_csrf" type="hidden" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}<button class="logout-btn" type="submit">Abmelden und später fortfahren</button></form>
 </div>
-<script src="{{ ingress_prefix }}/static/onboarding.js" defer></script>
+<script src="{{ ingress_prefix }}/static/onboarding.js?v={{ app_version }}" defer></script>
 {% endblock %}

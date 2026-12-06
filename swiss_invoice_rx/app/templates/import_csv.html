@@ -7,7 +7,7 @@
 <a href="{{ ingress_prefix }}/{{ kind }}" class="btn">&larr; Zur&uuml;ck</a></div>
 {% if active_company.role=='admin' %}<section class="card mb-3"><h2>WinOffice Pro Daten übernehmen</h2><p>Kunden, Artikel und Lager mit Originalnummern aus dem konvertierten Migrationspaket übernehmen.</p><a class="btn btn-primary" href="{{ ingress_prefix }}/import/winoffice">WinOffice-Import öffnen</a></section>{% endif %}<div class="settings-cols"><section class="card form-section"><h2>CSV-Datei ausw&auml;hlen</h2>
 <form action="{{ ingress_prefix }}/import/{{ kind }}" method="post" enctype="multipart/form-data">
-<input name="_csrf" type="hidden" value="{{ csrf }}">
+<input name="_csrf" type="hidden" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
 <div class="field"><label>CSV-Datei (UTF-8 oder Windows-1252, max. 2 MB)</label>
 <input type="file" name="file" accept=".csv,text/csv,text/plain" required></div>
 <p class="small-help mt-2">Maximal 2'000 Zeilen pro Vorgang. Doppelte Kunden (gleicher Name, PLZ und Ort) bzw. doppelte Artikelnummern werden &uuml;bersprungen. Bei fehlerhaften Zeilen wird nichts importiert.</p>

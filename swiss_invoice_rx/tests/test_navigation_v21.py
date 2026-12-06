@@ -19,7 +19,7 @@ class SidebarNavigation21Tests(unittest.TestCase):
         token = self.token(setup)
         response = self.client.post('/setup', data={
             '_csrf': token, 'company_name': 'Muster AG', 'full_name': 'Super Admin',
-            'email': 'admin@beispiel.ch', 'password': 'SicheresPasswort!123',
+            'email': 'admin@beispiel.example', 'password': 'SicheresPasswort!123',
             'password2': 'SicheresPasswort!123'
         })
         self.assertEqual(response.status_code, 200)
@@ -83,12 +83,12 @@ class SidebarNavigation21Tests(unittest.TestCase):
     def test_viewer_does_not_see_admin_groups_or_links(self):
         with transaction(self.root/'rechnung.sqlite3', True) as con:
             user_id = con.execute('INSERT INTO users(email,full_name,password_hash) VALUES(?,?,?)',
-                        ('viewer@beispiel.ch', 'Leserin', hash_password('ViewerPasswort!2026'))).lastrowid
+                        ('viewer@beispiel.example', 'Leserin', hash_password('ViewerPasswort!2026'))).lastrowid
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,?,'viewer')", (user_id,))
         html = self.client.get('/dashboard').text
         self.client.post('/logout', data={'_csrf':self.token(html)})
         token = self.token(self.client.get('/login').text)
-        self.client.post('/login', data={'_csrf':token, 'email':'viewer@beispiel.ch',
+        self.client.post('/login', data={'_csrf':token, 'email':'viewer@beispiel.example',
                                          'password':'ViewerPasswort!2026'})
         page = self.client.get('/dashboard')
         self.assertEqual(page.status_code, 200)

@@ -28,7 +28,7 @@ class BrandingTests(unittest.TestCase):
         self.csrf_from('/setup')
         self.client.post('/setup', data={
             '_csrf': self.csrf_from('/setup'), 'company_name': 'Geschäft A',
-            'full_name': 'Besitzer', 'email': 'owner@example.ch',
+            'full_name': 'Besitzer', 'email': 'owner@example.example',
             'password': 'SuperSicheresPasswort123!', 'password2': 'SuperSicheresPasswort123!'
         })
 
@@ -94,9 +94,9 @@ class BrandingTests(unittest.TestCase):
         logo_b = self.client.get('/media/app-logo')
         self.assertEqual(logo_b.status_code, 200)
         self.assertNotEqual(logo_a.content, logo_b.content)
-        self.restricted_user(1, 'a@example.ch')
-        self.restricted_user(b, 'b@example.ch')
-        with self.login_as('a@example.ch') as a_client, self.login_as('b@example.ch') as b_client:
+        self.restricted_user(1, 'a@example.example')
+        self.restricted_user(b, 'b@example.example')
+        with self.login_as('a@example.example') as a_client, self.login_as('b@example.example') as b_client:
             a_page = a_client.get('/dashboard').text
             b_page = b_client.get('/dashboard').text
             self.assertIn('Geschäft A', a_page)
@@ -131,8 +131,8 @@ class BrandingTests(unittest.TestCase):
             self.assertEqual(logo.status_code, 200)
             self.assertEqual(logo.headers['content-type'], 'image/png')
 
-        self.restricted_user(1, 'employee@example.ch')
-        with self.login_as('employee@example.ch') as user:
+        self.restricted_user(1, 'employee@example.example')
+        with self.login_as('employee@example.example') as user:
             self.assertEqual(user.get('/settings').status_code, 403)
             attack = user.post('/settings/branding',data={'_csrf':self.csrf_from('/dashboard',client=user)},
                                files={'login_logo':('evil.png',png('red'),'image/png')})
@@ -143,10 +143,10 @@ class BrandingTests(unittest.TestCase):
         from app.db import db_connect
         with db_connect(Path(self.temp.name) / 'rechnung.sqlite3') as con:
             uid=con.execute('INSERT INTO users(email,full_name,password_hash,restricted_company_id) VALUES(?,?,?,?)',
-                            ('admin2@example.ch','Leitung',hash_password('SicheresTestPasswort123!'),1)).lastrowid
+                            ('admin2@example.example','Leitung',hash_password('SicheresTestPasswort123!'),1)).lastrowid
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(?,?,'admin')",(1,uid))
             con.commit()
-        with self.login_as('admin2@example.ch') as scoped:
+        with self.login_as('admin2@example.example') as scoped:
             page = scoped.get('/settings').text
             self.assertIn('Logo dieses Geschäfts', page)
             self.assertNotIn('Allgemeines Anmeldelogo', page)
@@ -230,7 +230,7 @@ class BrandingTests(unittest.TestCase):
                         csrf=re.search(r'name="_csrf"\s+value="([^"]+)"',page.text).group(1)
                         r=await c.post('/setup',data={
                             '_csrf':csrf, 'company_name':'Ingress AG', 'full_name':'Owner',
-                            'email':'owner@ingress.ch', 'password':'SecurePassWord111!',
+                            'email':'owner@ingress.example', 'password':'SecurePassWord111!',
                             'password2':'SecurePassWord111!'})
                         self.assertEqual(r.status_code,303)
                         settings=await c.get('/settings')

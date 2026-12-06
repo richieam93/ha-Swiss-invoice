@@ -77,7 +77,7 @@ class BankWorkflowTests(unittest.TestCase):
         self.client = TestClient(create_app(self.tmp.name), follow_redirects=True)
         self.client.get('/setup')
         self.client.post('/setup', data={'_csrf':self.token('/setup'), 'company_name':'Muster GmbH',
-             'email':'alice@example.ch', 'full_name':'Alice','password':'EinSicheresPasswort_1337',
+             'email':'alice@example.example', 'full_name':'Alice','password':'EinSicheresPasswort_1337',
              'password2':'EinSicheresPasswort_1337'})
         self.client.post('/settings', data={'_csrf':self.token('/settings'), 'name':'Muster GmbH',
              'street':'Bundesgasse','building':'1','zip':'3011','city':'Bern','country':'CH',

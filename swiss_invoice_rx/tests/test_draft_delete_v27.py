@@ -18,7 +18,7 @@ class DraftDeleteTests(unittest.TestCase):
         self.client.get('/setup')
         result = self.client.post('/setup', data={
             '_csrf': self.csrf('/setup'), 'company_name': 'Erste Firma AG',
-            'email': 'owner@example.ch', 'full_name': 'Owner',
+            'email': 'owner@example.example', 'full_name': 'Owner',
             'password': 'MeinPasswortSicher!1234', 'password2': 'MeinPasswortSicher!1234'})
         self.assertEqual(result.status_code, 200)
         self.customer()
@@ -116,12 +116,12 @@ class DraftDeleteTests(unittest.TestCase):
         rid = self.draft()
         invited = self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': '1',
-            'email': 'viewer@example.ch', 'full_name': 'Betrachter',
+            'email': 'viewer@example.example', 'full_name': 'Betrachter',
             'role': 'viewer', 'password': 'SicheresPasswort1234!'})
         self.assertEqual(invited.status_code, 200)
         self.client.post('/logout', data={'_csrf': self.csrf()})
         self.client.post('/login', data={'_csrf': self.csrf('/login'),
-                                        'email': 'viewer@example.ch', 'password': 'SicheresPasswort1234!'})
+                                        'email': 'viewer@example.example', 'password': 'SicheresPasswort1234!'})
         self.assertNotIn(f'/invoices/{rid}/delete', self.client.get('/invoices').text)
         self.assertNotIn(f'/invoices/{rid}/delete', self.client.get(f'/invoices/{rid}').text)
         self.assertEqual(self.client.post(f'/invoices/{rid}/delete',data={'_csrf': self.csrf()}).status_code, 403)
@@ -129,14 +129,14 @@ class DraftDeleteTests(unittest.TestCase):
             self.assertIsNotNone(con.execute('SELECT id FROM invoices WHERE id=?', (rid,)).fetchone())
         self.client.post('/logout', data={'_csrf': self.csrf()})
         self.client.post('/login', data={'_csrf': self.csrf('/login'),
-                                        'email': 'owner@example.ch', 'password': 'MeinPasswortSicher!1234'})
+                                        'email': 'owner@example.example', 'password': 'MeinPasswortSicher!1234'})
         self.client.post('/team', data={
             '_csrf': self.csrf(), 'company_id': '1',
-            'email': 'editor@example.ch', 'full_name': 'Editor',
+            'email': 'editor@example.example', 'full_name': 'Editor',
             'role': 'editor', 'password': 'SicheresPasswort1234!'})
         self.client.post('/logout', data={'_csrf': self.csrf()})
         self.client.post('/login', data={'_csrf': self.csrf('/login'),
-                                        'email': 'editor@example.ch', 'password': 'SicheresPasswort1234!'})
+                                        'email': 'editor@example.example', 'password': 'SicheresPasswort1234!'})
         self.assertIn(f'/invoices/{rid}/delete', self.client.get('/invoices').text)
         self.assertEqual(self.client.post(f'/invoices/{rid}/delete',data={'_csrf': self.csrf()},follow_redirects=False).status_code,303)
 

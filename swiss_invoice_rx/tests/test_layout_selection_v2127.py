@@ -16,7 +16,7 @@ class LayoutSelectionTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(); self.root=Path(self.tmp.name)
         self.client=TestClient(create_app(self.root),follow_redirects=True)
         self.client.get('/setup')
-        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Rechtliche Firma AG','email':'admin@example.ch','full_name':'Admin','password':'TestPasswort2026!','password2':'TestPasswort2026!'})
+        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Rechtliche Firma AG','email':'admin@example.example','full_name':'Admin','password':'TestPasswort2026!','password2':'TestPasswort2026!'})
         self.client.post('/settings',data={'_csrf':self.token('/settings'),'name':'Rechtliche Firma AG','street':'Talstrasse','building':'11','zip':'3011','city':'Bern','country':'CH','iban':'CH9300762011623852957','currency':'CHF','default_due_days':'30'})
         self.client.post('/customers/save',data={'_csrf':self.token('/customers'),'name':'Kunde AG','street':'Hauptstrasse','building':'1','zip':'8000','city':'Zuerich','country':'CH'})
     def tearDown(self):

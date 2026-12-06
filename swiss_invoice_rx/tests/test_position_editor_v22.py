@@ -16,7 +16,7 @@ class PositionEditor22Tests(unittest.TestCase):
         self.client = TestClient(create_app(self.root), follow_redirects=True)
         self.client.post('/setup', data={
             '_csrf':self.token('/setup'),'company_name':'Testfirma AG',
-            'email':'admin@example.ch','full_name':'Administrator',
+            'email':'admin@example.example','full_name':'Administrator',
             'password':'Sicher!Passwort2026','password2':'Sicher!Passwort2026'})
         self.client.post('/settings',data={
             '_csrf':self.token('/settings'),'name':'Testfirma AG',

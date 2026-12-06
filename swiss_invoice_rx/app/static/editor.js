@@ -1,5 +1,6 @@
-const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
+(() => {
 'use strict';
+const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.getAttribute('content') || '';
 (() => {
   const form = document.getElementById('invoice-form');
   if (!form) return;
@@ -305,6 +306,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     try{
       const payload=new FormData(quickForm);
       payload.set('_csrf',form.querySelector('[name="_csrf"]').value);
+      payload.set('_company_scope',form.dataset.companyId);
       const response=await fetch(SWISS_BASE+'/api/items/quick-create',{
         method:'POST',body:payload,credentials:'same-origin'});
       const result=await response.json().catch(()=>({}));
@@ -561,23 +563,23 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   // Autosave: unvollstaendige Eingaben verschluesseln wir nicht im Browser;
   // sie bleiben im lokalen Browserprofil. Vollstaendige Entwuerfe werden
   // nach kurzer Eingabepause auch serverseitig gespeichert.
-  const draftKey=()=>['swissrx','editor','v2',form.dataset.userId,form.dataset.companyId,
+  const draftKey=()=>['swissrx','editor','v3',form.dataset.storageScope,form.dataset.userId,form.dataset.companyId,
                       kind,form.querySelector('[name="id"]').value||'new'].join(':');
   function snapshotDraft(){
     const pairs=[...new FormData(form).entries()].filter(([key,val])=>
-      key!=='_csrf' && key!=='id' && key!=='allow_shortage' && key!=='revision_expected' && typeof val==='string');
+      key!=='_csrf' && key!=='_company_scope' && key!=='company_id' && key!=='id' && key!=='allow_shortage' && key!=='revision_expected' && typeof val==='string');
     return {saved:Date.now(),customerOpen:!newCustomer.hidden,pairs};
   }
   function persistLocalDraft(){
-    try{localStorage.setItem(draftKey(),JSON.stringify(snapshotDraft()));}
+    try{sessionStorage.setItem(draftKey(),JSON.stringify(snapshotDraft()));}
     catch(e){saveStatus.textContent='Lokale Zwischenspeicherung nicht verfügbar.';saveStatus.classList.add('error');}
   }
   function clearLocalDraft(key){
-    try{localStorage.removeItem(key||draftKey());}catch(e){}
+    try{sessionStorage.removeItem(key||draftKey());}catch(e){}
   }
   function restoreLocalDraft(){
     let stored;
-    try{stored=JSON.parse(localStorage.getItem(draftKey())||'null');}catch(e){return;}
+    try{stored=JSON.parse(sessionStorage.getItem(draftKey())||'null');}catch(e){return;}
     if(!stored||!Array.isArray(stored.pairs))return;
     if(Date.now()-Number(stored.saved)>7*24*3600*1000){clearLocalDraft();return;}
     const values=new Map();
@@ -592,7 +594,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     // No form controls get replaced: selected client, CSRF and account remain trusted.
     for(const [name,list] of values){
       const elements=[...form.querySelectorAll('[name]')].filter(el=>el.name===name);
-      if(name==='kind'||name==='_csrf'||name==='id'||name==='_full_preview'||name==='allow_shortage'||name==='revision_expected')continue;
+      if(name==='kind'||name==='_csrf'||name==='_company_scope'||name==='company_id'||name==='id'||name==='_full_preview'||name==='allow_shortage'||name==='revision_expected')continue;
       for(let i=0;i<Math.min(elements.length,list.length);i++){
         const el=elements[i];
         if(el.type==='file')continue;
@@ -742,4 +744,6 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   recalc();
   restoreLocalDraft();
   document.getElementById('stock-warning')?.scrollIntoView({block:'center'});
+})();
+
 })();

@@ -23,7 +23,7 @@ class QualityV19Tests(unittest.TestCase):
         token = re.search(r'name="_csrf" value="([a-f0-9]+)"', r.text).group(1)
         r = self.client.post('/setup', data={
             '_csrf': token, 'company_name': 'Test Firma AG',
-            'email': 'admin@test.ch', 'full_name': 'Test Admin',
+            'email': 'admin@test.example', 'full_name': 'Test Admin',
             'password': 'Passwort_Sehr_Sicher_12',
             'password2': 'Passwort_Sehr_Sicher_12',
         })
@@ -43,7 +43,7 @@ class QualityV19Tests(unittest.TestCase):
         with transaction(self.db, True) as con:
             cur = con.execute('INSERT INTO customers(company_id,number,name,city,email) VALUES(?,?,?,?,?)',
                               (cid, 'K'+str(con.execute('SELECT COUNT(*) FROM customers').fetchone()[0]+1),
-                               name,'Bern','kontakt@example.ch'))
+                               name,'Bern','kontakt@example.example'))
             cust_id = cur.lastrowid
             con.execute('INSERT INTO items(company_id,sku,name,category) VALUES(?,?,?,?)',
                         (cid, 'ART'+str(con.execute('SELECT COUNT(*) FROM items').fetchone()[0]+1),item,'Elektro'))
@@ -193,12 +193,12 @@ class QualityV19Tests(unittest.TestCase):
     def test_systemcheck_requires_admin(self):
         with transaction(self.db,True) as con:
             con.execute("INSERT INTO users(email,password_hash,full_name) VALUES(?,?,?)",
-                        ('viewer@test.ch',hash_password('SuperPasswort_14'),'Viewer'))
+                        ('viewer@test.example',hash_password('SuperPasswort_14'),'Viewer'))
             con.execute("INSERT INTO memberships(company_id,user_id,role) VALUES(1,2,'viewer')")
         viewer=TestClient(create_app(self.root))
         try:
             token=re.search(r'name="_csrf" value="([a-f0-9]+)"',viewer.get('/login').text).group(1)
-            viewer.post('/login',data={'_csrf':token,'email':'viewer@test.ch','password':'SuperPasswort_14'})
+            viewer.post('/login',data={'_csrf':token,'email':'viewer@test.example','password':'SuperPasswort_14'})
             self.assertEqual(viewer.get('/systemcheck').status_code,403)
             self.assertEqual(viewer.get('/api/search?q=Test').status_code,200)
             self.assertEqual(viewer.get('/api/search?q=Stromkabel').json()['groups']['items'],[])

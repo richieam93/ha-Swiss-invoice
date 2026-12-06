@@ -21,7 +21,7 @@ class Editor210Tests(unittest.TestCase):
         self.client = TestClient(create_app(self.root), follow_redirects=True)
         self.client.post('/setup', data={
             '_csrf': self.csrf('/setup'), 'company_name': 'Swiss Demo GmbH',
-            'email': 'admin@example.ch', 'full_name': 'Testadministrator',
+            'email': 'admin@example.example', 'full_name': 'Testadministrator',
             'password': 'PasswortSehrSicher2026!', 'password2': 'PasswortSehrSicher2026!',
         })
         with db_connect(self.root / 'rechnung.sqlite3') as con:

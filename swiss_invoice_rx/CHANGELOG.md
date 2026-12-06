@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 2.13.0
+
+- Einheitliche, responsive Weboberfläche und Navigation
+- Korrekturen für Editor-Skripte, Geschäftswechsel und Fehlermeldungen
+- Datenschutzfreundliche Browser-Zwischenspeicherung und kompakte Dokumentation
+
 ## 2.12.12 – Mehrzeilige Positionstexte
 
 - Korrekte Absätze und Leerzeilen in PDFs; keine Vierecke durch Windows-Zeilenumbrüche

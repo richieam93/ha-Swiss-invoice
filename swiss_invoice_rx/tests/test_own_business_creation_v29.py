@@ -47,7 +47,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
         self.addCleanup(self.invitee.close)
         r=self.owner.post('/setup',data={
             '_csrf':self.csrf(self.owner,'/setup'),
-            'company_name':'Stammgeschäft Nord','email':'boss@test.ch',
+            'company_name':'Stammgeschäft Nord','email':'boss@test.example',
             'full_name':'Hauptadmin','password':'StrongPassword12345!',
             'password2':'StrongPassword12345!'
         })
@@ -60,7 +60,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
         self.assertIsNotNone(match)
         return match.group(1)
 
-    def invite(self,email='second@test.ch', own=True):
+    def invite(self,email='second@test.example', own=True):
         data={'_csrf':self.csrf(self.owner,'/team'),'email':email,
               'full_name':'Zweite Person','password':'DifferentVeryStrong12345!'}
         if own:
@@ -72,7 +72,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
         self.assertEqual(r.status_code,303)
         return r
 
-    def login_invited(self,email='second@test.ch'):
+    def login_invited(self,email='second@test.example'):
         return self.invitee.post('/login',data={
             '_csrf':self.csrf(self.invitee,'/login'),
             'email':email,'password':'DifferentVeryStrong12345!'
@@ -83,7 +83,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
             '_csrf':self.csrf(self.invitee,'/onboarding'),
             'business_type':'sole','name':'Meine eigene Firma',
             'street':'Musterstrasse','building':'9','zip':'8000','city':'Zuerich',
-            'country':'CH','email':'second@test.ch','iban':'',
+            'country':'CH','email':'second@test.example','iban':'',
             'currency':'CHF','default_due_days':'30',
             'tax_registered':'1','default_tax':'8.1','qr_reference_type':'AUTO',
             'uid':'CHE-123.456.789 MWST',
@@ -106,7 +106,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
     def test_first_login_isolated_and_all_company_admin_tools_available(self):
         self.invite()
         with db_connect(self.db) as con:
-            u=con.execute('SELECT * FROM users WHERE email=?',('second@test.ch',)).fetchone()
+            u=con.execute('SELECT * FROM users WHERE email=?',('second@test.example',)).fetchone()
             self.assertEqual(u['can_create_company'],1)
             self.assertEqual(con.execute('SELECT COUNT(*) FROM memberships WHERE user_id=?',(u['id'],)).fetchone()[0],0)
         self.assertEqual(self.login_invited().headers['location'],'/onboarding')
@@ -120,7 +120,7 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
         self.assertEqual(saved.status_code,303)
         self.assertEqual(saved.headers['location'],'/dashboard')
         with db_connect(self.db) as con:
-            u=con.execute('SELECT * FROM users WHERE email=?',('second@test.ch',)).fetchone()
+            u=con.execute('SELECT * FROM users WHERE email=?',('second@test.example',)).fetchone()
             companies=con.execute('SELECT id,name,tax_registered FROM companies ORDER BY id').fetchall()
             self.assertEqual([x['name'] for x in companies],['Stammgeschäft Nord','Meine eigene Firma'])
             self.assertEqual(companies[1]['tax_registered'],1)
@@ -141,15 +141,15 @@ class OwnBusinessBrowserFlow(unittest.TestCase):
         }).status_code,403)
         staff=self.invitee.post('/team',data={
             '_csrf':self.csrf(self.invitee,'/team'),
-            'email':'newstaff@test.ch','full_name':'Team in der neuen Firma',
+            'email':'newstaff@test.example','full_name':'Team in der neuen Firma',
             'password':'ExtraSecurePassword12345!','role':'editor','company_id':'2'
         })
         self.assertEqual(staff.headers['location'],'/team')
         with db_connect(self.db) as con:
             member=con.execute('''SELECT m.company_id,m.role FROM memberships m
-                JOIN users u ON u.id=m.user_id WHERE u.email='newstaff@test.ch' ''').fetchone()
+                JOIN users u ON u.id=m.user_id WHERE u.email='newstaff@test.example' ''').fetchone()
             self.assertEqual((member['company_id'],member['role']),(2,'editor'))
-        self.assertNotIn('newstaff@test.ch',self.owner.get('/team').text)
+        self.assertNotIn('newstaff@test.example',self.owner.get('/team').text)
         self.assertEqual(self.owner.get('/onboarding').headers['location'],'/dashboard')
         self.assertNotIn('Meine eigene Firma',self.owner.get('/team').text)
         with db_connect(self.db) as con:

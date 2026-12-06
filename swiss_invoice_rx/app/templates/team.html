@@ -14,7 +14,7 @@
     <div class="section-title"><h2>Benutzer erstellen oder zuordnen</h2><span class="hi-team-step">NEU</span></div>
     <p class="small-help">Benutzer einem bestehenden Geschäft zuordnen oder eine eigene Geschäftseinrichtung ermöglichen.</p>
     <form method="post" action="{{ ingress_prefix }}/team" id="team-user-form">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
       <div class="own-company-option">
         <label class="own-company-check" for="team-own-company">
           <input type="checkbox" id="team-own-company" name="create_own_company" value="1">
@@ -41,7 +41,7 @@
         <div class="info-box mt-2" id="team-role-help">Geschäftsleitung darf Rechnungen, Kunden, Artikel, Zahlungen, Vorlagen, Firmeneinstellungen und Benutzer dieses Geschäfts verwalten. Kein Zugriff auf andere Geschäfte oder Gesamtbackups.</div>
       </div>
       </div>
-      <div class="field mb-2"><label for="team-email">3. E-Mail-Adresse *</label><input id="team-email" type="email" name="email" autocomplete="off" required placeholder="mitarbeiter@beispiel.ch"></div>
+      <div class="field mb-2"><label for="team-email">3. E-Mail-Adresse *</label><input id="team-email" type="email" name="email" autocomplete="off" required placeholder="name@example.invalid"></div>
       <div class="field mb-2"><label for="team-name">Name</label><input id="team-name" name="full_name" placeholder="Vorname Nachname"></div>
       <div class="field mb-3"><label for="team-password">Startpasswort für neue Benutzer *</label><input id="team-password" type="password" name="password" minlength="10" autocomplete="new-password" placeholder="Mindestens 10 Zeichen"><small>Bei bereits existierenden Benutzern wird das bisherige Passwort beibehalten.</small></div>
       {% if user.is_superadmin %}
@@ -72,7 +72,7 @@
             {% if user.is_superadmin and not m.is_superadmin and m.restricted_company_id==active_company.id and businesses|length>1 %}
             <details class="hi-team-advanced mt-2"><summary>Anderes Geschäft zuweisen</summary>
               <form action="{{ ingress_prefix }}/team/{{ m.id }}/move" method="post" class="mt-2">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
                 <div class="field mb-2"><label>Zielgeschäft</label><select name="company_id" required>
                   {% for b in businesses %}{% if b.id!=active_company.id %}<option value="{{ b.id }}">{{ b.name }}</option>{% endif %}{% endfor %}
                 </select></div>
@@ -85,7 +85,7 @@
           <td data-label="Rechte ändern" data-wide="true">
           {% if m.is_superadmin and not user.is_superadmin %}<span class="small-help">Nur Hauptadministrator</span>{% else %}
             <form class="hi-inline-form" action="{{ ingress_prefix }}/team/{{ m.id }}/role" method="post">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
               <select name="role" aria-label="Rolle von {{ m.full_name }}">
                 {% for role,label in [('viewer','Lesen'),('editor','Bearbeiten'),('admin','Geschäftsleitung')] %}
                   <option value="{{ role }}" {% if m.role==role %}selected{% endif %}>{{ label }}</option>
@@ -97,11 +97,11 @@
           </td>
           <td data-label="Aktion" data-wide="true">
           {% if m.id!=user.id and (not m.is_superadmin or user.is_superadmin) %}
-            <form action="{{ ingress_prefix }}/team/{{ m.id }}/remove" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">{% if m.memberships_count == 1 and not m.is_superadmin %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Benutzerkonto endgültig löschen? Die E-Mail-Adresse wird für neue Konten frei. Bestehende Belege und Protokolle bleiben erhalten.">Benutzer löschen</button>{% else %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Zugriff auf dieses Geschäft entfernen? Das Konto bleibt für andere Geschäfte bestehen.">Zugriff entfernen</button>{% endif %}</form>
+            <form action="{{ ingress_prefix }}/team/{{ m.id }}/remove" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}{% if m.memberships_count == 1 and not m.is_superadmin %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Benutzerkonto endgültig löschen? Die E-Mail-Adresse wird für neue Konten frei. Bestehende Belege und Protokolle bleiben erhalten.">Benutzer löschen</button>{% else %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Zugriff auf dieses Geschäft entfernen? Das Konto bleibt für andere Geschäfte bestehen.">Zugriff entfernen</button>{% endif %}</form>
           {% else %}<span class="small-help">Geschützt</span>{% endif %}
           {% if m.id != user.id and not m.is_superadmin and m.memberships_count == 1 and (m.role != 'admin' or admin_count > 1) %}
             <form action="{{ ingress_prefix }}/team/{{ m.id }}/own-business" method="post" class="mt-2">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
               <button type="submit" class="btn btn-sm" data-confirm="Diesem Benutzer sofort den bisherigen Geschäftszugriff entziehen und stattdessen die Einrichtung eines eigenen Geschäfts erlauben? Bestehende Rechnungen verbleiben im bisherigen Geschäft.">Eigenes Geschäft einrichten lassen</button>
             </form>
           {% endif %}
@@ -121,10 +121,10 @@
     {% for m in pending %}<tr>
       <td data-label="Benutzer"><strong>{{ m.full_name }}</strong><div class="subtext">{{ m.email }}</div></td>
       <td data-label="Erstellt">{{ m.created_at }}</td>
-      <td data-label="Einladung"><form action="{{ ingress_prefix }}/team/pending/{{ m.id }}/cancel" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><button type="submit" class="btn btn-sm btn-danger" data-confirm="Einladung wirklich widerrufen?">Einladung widerrufen</button></form></td>
+      <td data-label="Einladung"><form action="{{ ingress_prefix }}/team/pending/{{ m.id }}/cancel" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Einladung wirklich widerrufen?">Einladung widerrufen</button></form></td>
     </tr>{% endfor %}
   </tbody></table></div>
 </section>
 {% endif %}
-<script src="{{ ingress_prefix }}/static/team.js" defer></script>
+<script src="{{ ingress_prefix }}/static/team.js?v={{ app_version }}" defer></script>
 {% endblock %}

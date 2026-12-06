@@ -13,7 +13,7 @@ class WebTests(unittest.TestCase):
         self.client.get('/setup')
         self.setup_token=self.csrf()
         r=self.client.post('/setup',data={'_csrf':self.setup_token,'company_name':'Meine Firma AG',
-                   'email':'admin@example.ch','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
+                   'email':'admin@example.example','full_name':'Admin User','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
         self.assertEqual(r.status_code,200,r.text[:500])
         self.save_settings()
 
@@ -189,13 +189,13 @@ class WebTests(unittest.TestCase):
 
     def test_viewer_permissions_and_company_switch_script(self):
         self.create_customer(); self.make_invoice()
-        r=self.client.post('/team',data={'_csrf':self.csrf(),'email':'viewer@example.ch',
+        r=self.client.post('/team',data={'_csrf':self.csrf(),'email':'viewer@example.example',
             'full_name':'Leserin','role':'viewer','password':'SicheresPasswort123'})
         self.assertIn('Zugang gespeichert',r.text)
         self.client.post('/logout',data={'_csrf':self.csrf()})
         r=self.client.get('/login')
         self.assertIn('Anmelden',r.text)
-        self.client.post('/login',data={'_csrf':self.csrf(),'email':'viewer@example.ch',
+        self.client.post('/login',data={'_csrf':self.csrf(),'email':'viewer@example.example',
             'password':'SicheresPasswort123'})
         self.assertEqual(self.client.get('/settings').status_code,403)
         self.assertEqual(self.client.get('/customers').status_code,200)
@@ -216,19 +216,19 @@ class WebTests(unittest.TestCase):
             'password_new':'NeuesSicheresPasswort22','password_confirm':'NeuesSicheresPasswort22'})
         self.assertIn('Passwort wurde geaendert',r.text)
         self.client.post('/logout',data={'_csrf':self.csrf()})
-        r=self.client.post('/login',data={'_csrf':self.csrf(),'email':'admin@example.ch',
+        r=self.client.post('/login',data={'_csrf':self.csrf(),'email':'admin@example.example',
             'password':'Passwort_Mindestens_10'})
         self.assertIn('Anmeldung fehlgeschlagen',r.text)
-        r=self.client.post('/login',data={'_csrf':self.csrf(),'email':'admin@example.ch',
+        r=self.client.post('/login',data={'_csrf':self.csrf(),'email':'admin@example.example',
             'password':'NeuesSicheresPasswort22'})
         self.assertIn('Dashboard',r.text)
-        self.client.post('/team',data={'_csrf':self.csrf(),'email':'helper@example.ch',
+        self.client.post('/team',data={'_csrf':self.csrf(),'email':'helper@example.example',
             'full_name':'Helfer','role':'editor','password':'SicheresPasswort123'})
         r=self.client.get('/team')
-        self.assertIn('helper@example.ch',r.text)
+        self.assertIn('helper@example.example',r.text)
         r=self.client.post('/team/2/remove',data={'_csrf':self.csrf()})
         self.assertIn('Benutzerkonto gelöscht',r.text)
-        self.assertNotIn('helper@example.ch',self.client.get('/team').text)
+        self.assertNotIn('helper@example.example',self.client.get('/team').text)
 
     def test_customer_history(self):
         self.create_customer();self.make_invoice()
@@ -242,8 +242,8 @@ class WebTests(unittest.TestCase):
 
     def test_csv_import_is_atomic_and_idempotent(self):
         data=('name;email;street;building;zip;city;country\n'
-              'Alpha GmbH;office@alpha.ch;Weg;3;3000;Bern;CH\n'
-              'Beta AG;beta@example.ch;Strasse;2;8000;Zurich;CH\n').encode('utf-8')
+              'Alpha GmbH;office@alpha.example;Weg;3;3000;Bern;CH\n'
+              'Beta AG;beta@example.example;Strasse;2;8000;Zurich;CH\n').encode('utf-8')
         r=self.client.post('/import/customers',data={'_csrf':self.csrf()},
                            files={'file':('kunden.csv',io.BytesIO(data),'text/csv')})
         self.assertIn('2 neu',r.text)

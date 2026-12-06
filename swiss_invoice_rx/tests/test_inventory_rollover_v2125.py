@@ -8,7 +8,7 @@ from pypdf import PdfReader
 class RollForwardTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.app=create_app(self.tmp.name);self.client=TestClient(self.app)
-        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Test AG','email':'admin@example.ch','full_name':'Tester','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
+        self.client.post('/setup',data={'_csrf':self.token('/setup'),'company_name':'Test AG','email':'admin@example.example','full_name':'Tester','password':'Passwort_Mindestens_10','password2':'Passwort_Mindestens_10'})
         with closing(db_connect(self.app.state.db)) as c,c:
             c.executemany('INSERT INTO items(company_id,sku,name,kind,cost,price,stock,track_stock,active) VALUES(1,?,?,\'product\',?,?,?,1,1)', [('A','Alpha','100','200','2'),('B','Beta','50','90','4'),('C','Gamma','20','30','1')])
             c.execute("UPDATE companies SET iban='CH9300762011623852957',street='Testweg',building='1',zip='3000',city='Bern',country='CH'")

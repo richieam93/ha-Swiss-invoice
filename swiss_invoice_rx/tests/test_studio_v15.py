@@ -20,7 +20,7 @@ class StudioVersion15Tests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.client=TestClient(create_app(self.tmp.name),follow_redirects=True)
         self.client.post('/setup',data={'_csrf':self.csrf('/setup'),
-             'company_name':'Beispiel AG','email':'tester@example.ch',
+             'company_name':'Beispiel AG','email':'tester@example.example',
              'full_name':'Test Benutzer','password':'SuperGeheim2026!',
              'password2':'SuperGeheim2026!'})
         self.client.post('/settings',data={
