@@ -12,6 +12,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from .billing import money, cents, discount_details, discount_adjustment
 from .qr import build_payload, qr_image, normalize_iban
 from .template_library import display_sender
+from .pdf_text import normalize_pdf_text, pdf_font, position_pdf_lines
 
 W, H = A4
 MM = 72 / 25.4
@@ -29,19 +30,21 @@ def col(value):
 
 def txt(c, x, y, value, size=10, color=INK, bold=False):
     c.setFillColor(col(color))
-    c.setFont('Helvetica-Bold' if bold else 'Helvetica', size)
-    c.drawString(x, y, str(value or ''))
+    value = normalize_pdf_text(value).replace('\n', ' ')
+    c.setFont(pdf_font(value, bold=bold), size)
+    c.drawString(x, y, value)
 
 
 def right(c, x, y, value, size=10, color=INK, bold=False):
     c.setFillColor(col(color))
-    c.setFont('Helvetica-Bold' if bold else 'Helvetica', size)
-    c.drawRightString(x, y, str(value or ''))
+    value = normalize_pdf_text(value).replace('\n', ' ')
+    c.setFont(pdf_font(value, bold=bold), size)
+    c.drawRightString(x, y, value)
 
 
 def wrap_words(value, max_chars):
     chunks = []
-    for paragraph in str(value or '').split('\n'):
+    for paragraph in normalize_pdf_text(value).split('\n'):
         chunks.extend(textwrap.wrap(paragraph, width=max_chars, break_long_words=True, break_on_hyphens=False) or [''])
     return chunks
 
@@ -250,8 +253,7 @@ def invoice_pages(c, inv, company, customer, lines, preview=False):
     for row_index, line in enumerate(lines):
         # Use font metrics rather than a fixed character count, and never
         # truncate a stored position merely because it spans multiple pages.
-        from .designer import _fit_text
-        desc = _fit_text(line['description'] + ('\nArt.-Nr.: '+line['sku'] if line.get('sku') else '') + ('\n'+line['free_text'] if line.get('free_text') else ''),'Helvetica',body_size,215)
+        desc = position_pdf_lines(line, body_size, 215)
         position_discount = discounts['lines'][row_index]
         annotations=[]
         if Decimal(str(line.get('discount','0'))) != 0:
@@ -272,8 +274,9 @@ def invoice_pages(c, inv, company, customer, lines, preview=False):
             if table_style=='zebra' and row_index%2==1:
                 c.setFillColor(col('#f0f5fb'))
                 c.rect(M,y-row_height+2,W-2*M,row_height-2,fill=1,stroke=0)
-            for i,part in enumerate(chunk):
-                txt(c,M+12,y-12-i*row_gap,part,body_size)
+            for i,(part,role) in enumerate(chunk):
+                txt(c,M+12,y-12-i*row_gap,part,body_size,
+                    MUTED if role == 'detail' else INK, role == 'title')
             if not continued:
                 right(c,359,y-13,f"{line['qty']} {line['unit']}",body_size)
                 right(c,431,y-13,money(line['price']),body_size)

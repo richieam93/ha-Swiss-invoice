@@ -7,6 +7,7 @@
 - Rechnungen, Offerten und Gutschriften als PDF mit Schweizer QR-Zahlteil
 - Kunden, Artikel, Inventar, Zahlungen und Mahnungen
 - Positions- und Gesamtrabatte, zuschaltbare MWST und Einheitenauswahl
+- Mehrzeilige Leistungsbeschreibungen mit sauberen Absätzen im PDF
 - Artikel-Schnellerfassung und Autospeichern von Rechnungsentwürfen
 - Vorlagen-Studio und frei gestaltbarer A4-PDF-Designer mit randlosen Logos
 - Mehrere Geschäfte mit getrennten Daten und Benutzerrechten

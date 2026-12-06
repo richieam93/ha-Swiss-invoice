@@ -17,6 +17,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from .billing import money, discount_details, discount_adjustment
 from .pdf import MM, INK, MUTED, col, party_lines
 from .template_library import display_sender
+from .pdf_text import normalize_pdf_text, pdf_font, fit_pdf_lines, position_pdf_lines
 
 PAGE_W, PAGE_H = 210, 297
 ALLOWED = {'logo','sender','recipient','title','number','dates','subject',
@@ -167,34 +168,15 @@ def dumps_layout(value):
 
 
 def _fit_text(text, font, size, available):
-    """Split at visual width using PDF font metrics (not character heuristics)."""
-    out=[]
-    for paragraph in str(text).replace('\t','  ').split('\n'):
-        if not paragraph:out.append('');continue
-        segment=''
-        for word in paragraph.split(' '):
-            proposed=word if not segment else segment+' '+word
-            if stringWidth(proposed,font,size)<=available:
-                segment=proposed
-                continue
-            if segment:out.append(segment);segment=''
-            if stringWidth(word,font,size)<=available:
-                segment=word
-            else:
-                chunk=''
-                for ch in word:
-                    if stringWidth(chunk+ch,font,size)>available and chunk:
-                        out.append(chunk);chunk=''
-                    chunk+=ch
-                segment=chunk
-        out.append(segment)
-    return out
+    """Retain the designer's public wrapper for shared PDF text wrapping."""
+    return fit_pdf_lines(text, font, size, available)
 
 
 def _text(c,b,text,size=None,bold=False,color=None):
     """Clip all user-managed text to its own rectangle; never cross an A4 edge."""
     x,y,w,h=(b[k]*MM for k in ('x','y','w','h'))
-    font='Helvetica-Bold' if bold else 'Helvetica'
+    text=normalize_pdf_text(text)
+    font=pdf_font(text, bold=bold)
     size=size or b['size']
     linegap=size*1.25
     avail=max(5,w-4)
@@ -312,7 +294,7 @@ def _header(c,b,co,y):
 def _row_metrics(b,line,co):
     body=min(12,max(7,int(b['size'])))
     minimum,gap={'compact':(10,1.22),'normal':(13,1.4),'spacious':(17,1.65)}.get(co.get('template_density'),(13,1.4))
-    parts=_fit_text(str(line['description'])+('\nArt.-Nr.: '+line['sku'] if line.get('sku') else '')+('\n'+line['free_text'] if line.get('free_text') else ''),'Helvetica',body,b['w']*MM*.51-8*MM)
+    parts=position_pdf_lines(line,body,b['w']*MM*.51-8*MM)
     annotations=[]
     if Decimal(str(line.get('discount','0'))) != 0:
         annotations.append('Positionsrabatt '+str(line['discount'])+' % ('+
@@ -334,9 +316,11 @@ def _row(c,b,line,y,co,metrics,continuation=False):
     h=_row_height(*metrics)
     if co.get('template_table_style','lines')=='zebra' and int(line.get('_index',0))%2:
         c.setFillColor(col('#f1f5fa'));c.rect(x,A4[1]-(y+h)*MM,w,h*MM,stroke=0,fill=1)
+    for idx,(text,role) in enumerate(parts):
+        c.setFillColor(col(MUTED if role == 'detail' else INK))
+        c.setFont(pdf_font(text, bold=(role == 'title')), body)
+        c.drawString(x+3*MM,A4[1]-(y+4.5)*MM-idx*(body*gap),text)
     c.setFillColor(col(INK));c.setFont('Helvetica',body)
-    for idx,txt in enumerate(parts):
-        c.drawString(x+3*MM,A4[1]-(y+4.5)*MM-idx*(body*gap),txt)
     if not continuation:
         baseline=A4[1]-(y+4.5)*MM
         c.drawRightString(x+w*.68,baseline,str(line['qty'])+' '+str(line['unit']))

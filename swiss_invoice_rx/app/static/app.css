@@ -508,3 +508,6 @@
 
 .customer-search-results{display:grid;gap:5px;max-height:270px;overflow:auto;padding:8px;border:1px solid #dbe4ef;border-radius:8px;background:var(--surface,#fff)}
 .customer-search-results[hidden]{display:none}.customer-result{text-align:left;justify-content:flex-start;white-space:normal}
+
+/* 2.12.12: lesbare mehrzeilige Leistungsdetails im Rechnungseditor */
+.hi-position-notes textarea{min-height:112px;line-height:1.65;tab-size:4;white-space:pre-wrap;resize:vertical}.hi-position-notes small{display:block;margin-top:5px;color:#78869a;line-height:1.5}

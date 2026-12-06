@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 2.12.12 – Mehrzeilige Positionstexte
+
+- Korrekte Absätze und Leerzeilen in PDFs; keine Vierecke durch Windows-Zeilenumbrüche
+- Klarere Darstellung von Positionsüberschriften und ergänzenden Leistungstexten in beiden PDF-Layouts
+- Bereinigung eingefügter Steuerzeichen und bessere Unterstützung für Sonderzeichen
+- Verbesserte Eingabehilfe für Freitext im Rechnungseditor
+
 ## 2.11.0 – Rabatte, MWST und Einheitenauswahl
 
 - Positionsrabatte sowie Gesamtrabatt im Editor, in der Detailansicht und in beiden PDF-Layouts sichtbar
