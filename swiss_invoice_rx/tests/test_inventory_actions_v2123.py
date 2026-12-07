@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.db import db_connect
 
+from app.version import VERSION
+
 class ActionsTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.app=create_app(self.tmp.name); self.client=TestClient(self.app)
@@ -71,5 +73,5 @@ class ActionsTests(unittest.TestCase):
         self.assertEqual(self.client.post('/items/1/stock/reset',data={'_csrf':token,'company_id':'2','expected_stock':'24','confirm':'1'}).status_code,404)
     def test_invoice_filter_present(self):
         html=self.client.get('/invoices/new').text
-        for value in ['id="item-category-filter"','item_search.js?v=2.13.0','Elektroartikel E','Filterartikel F']:
+        for value in ['id="item-category-filter"',f'item_search.js?v={VERSION}','Elektroartikel E','Filterartikel F']:
             self.assertIn(value,html)

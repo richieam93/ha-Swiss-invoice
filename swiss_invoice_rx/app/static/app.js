@@ -145,6 +145,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
   sidebar.inert=mobile.matches;
   toggle.addEventListener('click',()=>show(!sidebar.classList.contains('is-open')));
   backdrop.addEventListener('click',()=>show(false));
+  sidebar.querySelector('[data-close-sidebar]')?.addEventListener('click',()=>show(false));
   sidebar.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',()=>show(false)));
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&sidebar.classList.contains('is-open')){e.preventDefault();show(false);}
@@ -159,33 +160,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
 (() => {
   const sidebar = document.querySelector('#main-sidebar');
   if (!sidebar) return;
-  const fullPath = window.location.pathname;
-  const path = SWISS_BASE && fullPath.startsWith(SWISS_BASE + '/') ? fullPath.slice(SWISS_BASE.length) : fullPath;
-  const params = new URLSearchParams(window.location.search);
-  const kind = sidebar.dataset.documentKind || params.get('kind') || 'invoice';
-  const target = (() => {
-    if (path === '/dashboard') return 'dashboard';
-    if (path === '/search') return 'search';
-    if (path === '/invoices' || path.startsWith('/invoices/')) return kind === 'quote' ? 'quotes' : kind === 'credit' ? 'credits' : 'invoices';
-    if (path.startsWith('/recurring')) return 'recurring';
-    if (path.startsWith('/customers')) return 'customers';
-    if (path.startsWith('/items') || path.startsWith('/stock')) return 'items';
-    if (path.startsWith('/inventory')) return 'inventory';
-    if (path.startsWith('/receivables')) return 'receivables';
-    if (path.startsWith('/bank')) return 'bank';
-    if (path.startsWith('/archive')) return 'archive';
-    if (path.startsWith('/reports')) return 'reports';
-    if (path.startsWith('/templates/designer')) return 'templates';
-    if (path.startsWith('/templates')) return 'templates';
-    if (path.startsWith('/qr-test')) return 'qr-test';
-    if (path.startsWith('/settings')) return 'settings';
-    if (path.startsWith('/team')) return 'team';
-    if (path.startsWith('/activity')) return 'activity';
-    if (path.startsWith('/backup')) return 'backup';
-    if (path.startsWith('/systemcheck')) return 'systemcheck';
-    if (path.startsWith('/help')) return 'help';
-    return '';
-  })();
+  const target = sidebar.dataset.currentNav || '';
   sidebar.querySelectorAll('.nav-link').forEach(link => {
     const selected = link.dataset.navKey === target;
     link.classList.toggle('is-active', selected);
@@ -212,6 +187,7 @@ const SWISS_BASE = document.querySelector('meta[name="swiss-invoice-base"]')?.ge
     const summary = group.querySelector('summary');
     if (activeGroup === group) summary.setAttribute('aria-label', summary.textContent.trim() + ', aktueller Bereich');
     group.addEventListener('toggle', () => {
+      if (sidebar.dataset.filtering === 'true') return;
       try {
         const state = JSON.parse(localStorage.getItem(storageKey) || '{}');
         state[group.dataset.navGroup] = group.open;

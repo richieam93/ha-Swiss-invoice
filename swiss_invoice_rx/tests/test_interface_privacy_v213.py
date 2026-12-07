@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.db import transaction
 
+from app.version import VERSION
+
 class InterfacePrivacyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -61,11 +63,11 @@ class InterfacePrivacyTests(unittest.TestCase):
     def test_private_responses_and_versioned_static_assets(self):
         self.setup_account()
         self.assertEqual(self.client.get('/dashboard').headers['cache-control'],'no-store')
-        self.assertEqual(self.client.get('/static/interface.css?v=2.13.0').headers['cache-control'],'public, max-age=86400')
+        self.assertEqual(self.client.get(f'/static/interface.css?v={VERSION}').headers['cache-control'],'public, max-age=86400')
         html=self.client.get('/invoices/new').text
         self.assertIn('data-storage-scope=',html)
         self.assertNotIn('owner@example.invalid',self.client.get('/dashboard').text)
-        self.assertIn('/static/interface.css?v=2.13.0',html)
+        self.assertIn(f'/static/interface.css?v={VERSION}',html)
 
     def test_browser_and_api_error_representations(self):
         self.setup_account()

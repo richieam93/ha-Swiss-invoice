@@ -7,3 +7,4 @@ qrcode>=8.0,<9.0
 Pillow>=10.4,<13.0
 
 itsdangerous>=2.2,<3.0
+defusedxml>=0.7.1,<1.0

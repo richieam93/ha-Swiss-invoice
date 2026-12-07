@@ -8,7 +8,9 @@ from datetime import date
 from decimal import InvalidOperation
 import hashlib
 import re
-from xml.etree import ElementTree as ET
+from xml.etree.ElementTree import ParseError
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from .billing import cents, num
 from .qr import normalize_iban
@@ -61,8 +63,10 @@ def parse_camt(payload):
     if re.search(br'<!\s*(DOCTYPE|ENTITY)', payload, re.I):
         raise ValueError('Bankdatei: DTD und XML-Entities sind nicht erlaubt.')
     try:
-        xml = ET.fromstring(payload)
-    except ET.ParseError as exc:
+        xml = ET.fromstring(payload, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except DefusedXmlException as exc:
+        raise ValueError('Bankdatei: DTD und XML-Entities sind nicht erlaubt.') from exc
+    except (ParseError, LookupError, UnicodeError) as exc:
         raise ValueError('Keine gueltige XML-Bankdatei.') from exc
     if xml.tag.rsplit('}', 1)[-1] != 'Document':
         raise ValueError('Keine ISO-20022-camt.053/054-Datei.')

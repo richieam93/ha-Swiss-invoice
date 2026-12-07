@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from datetime import datetime
+from uuid import uuid4
 
 
 def restore(root, zip_path):
@@ -25,17 +26,24 @@ def restore(root, zip_path):
         pass
     if not zipfile.is_zipfile(zip_path):
         raise ValueError('Datei ist kein ZIP-Backup')
-    with tempfile.TemporaryDirectory(prefix='helvetic_restore_') as stage_dir:
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='helvetic_restore_', dir=root.parent) as stage_dir:
         stage=Path(stage_dir)
         with zipfile.ZipFile(zip_path) as z:
             members=z.infolist()
             if not any(m.filename=='rechnung.sqlite3' for m in members):
                 raise ValueError('Das Backup enthaelt keine Datenbank')
+            if len(members)>10000:
+                raise ValueError('Zu viele Dateien im Backup')
             total=0
+            seen=set()
             for m in members:
                 p=PurePosixPath(m.filename)
-                if p.is_absolute() or '..' in p.parts or '\\' in m.filename or (m.external_attr >> 16) & 0o170000 == 0o120000:
+                if (not p.parts or p.is_absolute() or '..' in p.parts or '\\' in m.filename
+                        or str(p) in seen or m.flag_bits & 1
+                        or (m.external_attr >> 16) & 0o170000 == 0o120000):
                     raise ValueError('Unzulaessige Datei im Backup')
+                seen.add(str(p))
                 if not (m.filename in ('rechnung.sqlite3','README.txt') or
                         (p.parts[0] in ('uploads','archive') and len(p.parts)>1)):
                     raise ValueError('Unbekannte Datei im Backup: '+m.filename)
@@ -54,9 +62,10 @@ def restore(root, zip_path):
         finally:
             con.close()
         root.mkdir(parents=True,exist_ok=True)
-        rescue=root.parent/('helvetic_before_restore_'+datetime.now().strftime('%Y%m%d_%H%M%S'))
+        rescue=root.parent/('helvetic_before_restore_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:8])
         rescue.mkdir(parents=True,exist_ok=False)
         swapped=[]
+        installed=[]
         try:
             for name in ('rechnung.sqlite3','rechnung.sqlite3-wal','rechnung.sqlite3-shm','uploads','archive'):
                 original=root/name
@@ -66,11 +75,15 @@ def restore(root, zip_path):
             for name in ('rechnung.sqlite3','uploads','archive'):
                 incoming=stage/name
                 if incoming.exists():
-                    shutil.move(str(incoming),str(root/name))
+                    incoming.rename(root/name)
+                    installed.append(name)
                 elif name!='rechnung.sqlite3':
-                    (root/name).mkdir(exist_ok=True)
+                    (root/name).mkdir()
+                    installed.append(name)
         except Exception:
-            for name in ('rechnung.sqlite3','uploads','archive'):
+            # Only remove paths installed by this restore. Original paths that
+            # were never moved to the rescue folder must remain untouched.
+            for name in reversed(installed):
                 path=root/name
                 if path.is_dir():shutil.rmtree(path)
                 elif path.exists():path.unlink()

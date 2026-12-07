@@ -5,11 +5,11 @@
 {% if user.is_superadmin %}
 <p class="small-help">Sichert die gesamte SQLite-Datenbank inklusive Benutzern, allen Geschäften, Bildern und archivierten PDFs als ZIP-Datei.</p>
 <form action="{{ ingress_prefix }}/backup/download" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}<button class="btn btn-primary">↓ Gesamtbackup herunterladen</button></form>
-<div class="info-box mt-3">Achtung: Enthält alle Geschäfte und Passwort-Hashes. Das Backup vertraulich und verschlüsselt aufbewahren.</div>
+<div class="info-box mt-3">Achtung: Die ZIP-Datei ist nicht verschlüsselt. Sie enthält alle Geschäfte und Passwort-Hashes. Vertraulich behandeln und verschlüsselt aufbewahren.</div>
 {% else %}
 <p>Die Gesamtsicherung enthält <b>alle Geschäfte und Benutzerkonten</b> und ist deshalb ausschliesslich für den Hauptadministrator verfügbar.</p>
 <div class="info-box">Verschlüsselte Gesamtsicherungen werden vom Hauptadministrator verwaltet.</div>
 {% endif %}
 </section>
-<section class="card"><h2>Wiederherstellung</h2><p class="small-help">Wiederherstellung der gesamten Installation erfolgt über die Home-Assistant-Sicherungsfunktion bei gestopptem Add-on. Für geschäftsübergreifende Wiederherstellung ist der Hauptadministrator zuständig.</p><div class="info-box">Regelmässig ein verschlüsseltes Backup extern aufbewahren. Die Software kann die gesetzlichen Archivierungsanforderungen nicht allein gewährleisten.</div></section>
+<section class="card"><h2>Wiederherstellung</h2><p class="small-help">Wiederherstellung der gesamten Installation erfolgt über die Home-Assistant-Sicherungsfunktion bei gestopptem Add-on. Für geschäftsübergreifende Wiederherstellung ist der Hauptadministrator zuständig.</p><div class="info-box">Vor einem Update eine Home-Assistant-Sicherung erstellen. Die ZIP-Gesamtsicherung zusätzlich verschlüsselt und extern aufbewahren. Die Software kann die gesetzlichen Archivierungsanforderungen nicht allein gewährleisten.</div></section>
 </div>{% endblock %}

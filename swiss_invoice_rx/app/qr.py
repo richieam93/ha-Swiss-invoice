@@ -3,7 +3,7 @@ import re
 from decimal import Decimal
 import qrcode
 from PIL import Image, ImageDraw
-from .billing import dec
+from .billing import cents
 
 
 def normalize_iban(value):
@@ -62,6 +62,8 @@ def addr(party, required=True):
     postal = str(party.get('zip') or '').strip()
     city = str(party.get('city') or '').strip()
     country = str(party.get('country') or 'CH').upper().strip()
+    if any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for field in (name, street, building, postal, city, country) for ch in field):
+        raise ValueError('QR-Adresse: Steuerzeichen oder Zeilenumbrüche sind nicht erlaubt.')
     if required and (not name or not postal or not city or not re.fullmatch('[A-Z]{2}', country)):
         raise ValueError('Fuer den Swiss QR-Code benoetigt es Name, PLZ, Ort und Laendercode (strukturierte Adresse).')
     if len(name) > 70 or len(street) > 70 or len(building) > 16 or len(postal) > 16 or len(city) > 35:
@@ -75,7 +77,7 @@ def build_payload(company, customer, amount, currency='CHF', reference_seed='', 
         raise ValueError('Bitte zuerst eine gueltige Schweizer oder Liechtensteiner IBAN in den Firmendaten hinterlegen.')
     if currency not in ('CHF', 'EUR'):
         raise ValueError('QR-Rechnungen sind nur in CHF oder EUR moeglich.')
-    amount = dec(amount)
+    amount = cents(amount)
     if amount <= 0 or amount > Decimal('999999999.99'):
         raise ValueError('QR-Zahlteil: Betrag muss zwischen CHF/EUR 0.01 und 999999999.99 liegen.')
     requested = str(company.get('qr_reference_type', 'AUTO') or 'AUTO').upper()

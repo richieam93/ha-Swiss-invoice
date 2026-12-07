@@ -18,7 +18,7 @@ def search_all(con, company_id, query, limit=8, can_edit=False):
     if len(q) < 2:
         return result
     needle = _like(q)
-    bound = (company_id, needle, needle, needle, int(limit))
+    limit = min(max(int(limit),1),100)
     rows = con.execute('''SELECT i.id,i.number,i.kind,i.status,i.currency,i.total,
                                  i.subject,c.name AS customer_name
         FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id AND c.company_id=i.company_id
@@ -35,15 +35,17 @@ def search_all(con, company_id, query, limit=8, can_edit=False):
             'url':f"/invoices/{r['id']}"})
     rows = con.execute('''SELECT id,number,name,city,email FROM customers
         WHERE company_id=? AND active=1 AND (name LIKE ? ESCAPE '!'
-        OR number LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!')
-        ORDER BY name COLLATE NOCASE LIMIT ?''', bound).fetchall()
+        OR number LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' OR city LIKE ? ESCAPE '!'
+        OR contact LIKE ? ESCAPE '!' OR phone LIKE ? ESCAPE '!' OR zip LIKE ? ESCAPE '!')
+        ORDER BY name COLLATE NOCASE,id LIMIT ?''', (company_id,*([needle]*7),limit)).fetchall()
     for r in rows:
         result['customers'].append({'id':r['id'],'title':r['name'],
             'subtitle':f"{r['number']} · {r['city']} · {r['email']}", 'url':f"/customers/{r['id']}"})
     rows = con.execute('''SELECT id,sku,name,category,price,kind FROM items
         WHERE company_id=? AND active=1 AND (name LIKE ? ESCAPE '!'
-        OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!')
-        ORDER BY name COLLATE NOCASE LIMIT ?''', bound).fetchall()
+        OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!' OR barcode LIKE ? ESCAPE '!'
+        OR lagerort LIKE ? ESCAPE '!' OR manufacturer LIKE ? ESCAPE '!')
+        ORDER BY name COLLATE NOCASE,id LIMIT ?''', (company_id,*([needle]*6),limit)).fetchall()
     for r in rows:
         # Viewer duerfen Artikel ansehen, aber nicht bearbeiten: bestehende Artikelliste.
         url = (f"/items/{r['id']}/edit" if can_edit else

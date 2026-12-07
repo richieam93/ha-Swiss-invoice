@@ -9,6 +9,8 @@ from unittest.mock import patch
 import httpx
 
 
+from app.version import VERSION
+
 class LanAccessTests(unittest.TestCase):
     def test_direct_lan_setup_and_separate_login(self):
         with tempfile.TemporaryDirectory() as root:
@@ -25,7 +27,7 @@ class LanAccessTests(unittest.TestCase):
                         self.assertEqual(index.headers['location'], '/setup')
                         setup = await c.get('/setup')
                         self.assertEqual(setup.status_code, 200)
-                        self.assertIn('href="/static/app.css?v=2.13.0"', setup.text)
+                        self.assertIn(f'href="/static/app.css?v={VERSION}"', setup.text)
                         self.assertIn('action="/setup"', setup.text)
                         csrf = re.search(r'name="_csrf" value="([a-z0-9]+)"', setup.text).group(1)
                         created = await c.post('/setup', data={

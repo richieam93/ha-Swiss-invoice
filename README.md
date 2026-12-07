@@ -1,11 +1,12 @@
 # Swiss-invoice-RX
 
-Lokale Schweizer Rechnungsverwaltung für Home Assistant.
+Lokale Schweizer Rechnungsverwaltung für Home Assistant. Version 2.14.1.
 
 - Rechnungen, Offerten und Gutschriften mit Schweizer QR-Zahlteil
 - Kunden, Artikel, Inventar, Zahlungen und Berichte
 - PDF-Vorlagen, freier Designer, Rabatte und MWST
 - Getrennte Geschäfte und Benutzerrechte, Autospeichern von Entwürfen
+- 21 übersichtlich gruppierte Register, Schnellmenü, responsive Navigation, erweiterte Suche und Listenfilter
 
 ## Installation
 

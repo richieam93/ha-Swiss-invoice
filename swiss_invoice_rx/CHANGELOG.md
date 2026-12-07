@@ -1,5 +1,28 @@
 # Änderungsprotokoll
 
+## 2.14.1 – Korrekturen nach vertiefter Quellcodeprüfung
+
+- Kundenkonto: offener Saldo über alle Belege, unabhängig von der Seitenansicht; Beleg- und Zahlungshistorie separat blätterbar, Stornos sichtbar.
+- Rechnungseditor: Multipart-Formulare unterstützen auch die erlaubten 150 Positionen; fehlerhafte Datensatz-IDs führen zu kontrollierten Eingabefehlern.
+- QR-Zahlteil: Schutz vor Zeilenumbrüchen und Steuerzeichen in Adressfeldern; konsistente Rappenrundung.
+- Bankimport: XML-Parser verbietet DTD, Entitäten und externe Referenzen auch bei anderen XML-Zeichencodierungen.
+- CSV-Import: verständliche Fehlermeldungen für ungültige Zeichencodierungen und CSV-Strukturen.
+- Gesamtbackup: gemeinsam genutzte Web-/CLI-Implementierung, eindeutige Dateinamen, atomare Veröffentlichung und keine Sicherung von Symlink-Dateien.
+- Offline-Restore: schützt Originaldateien bei unterbrochenem Austausch und weist mehrdeutige ZIP-Einträge ab.
+- Neue Regressionstests für die gefundenen Fehler; keine Änderung der Datenbanktabellen erforderlich.
+
+## 2.14.0 – Arbeitsbereiche und Bedienkomfort
+
+- 21 Register: sechs thematische Arbeitsbereiche plus Dashboard, globale Suche und Hilfe; sichtbare aktive Seite, Pfadnavigation und kontextbezogene Registerleiste.
+- Suchbare Seitenleiste, Schnellmenü zum Erstellen von Belegen, Kunden und Artikeln, mobile Navigation und Abschnittsübersichten für längere Formulare.
+- Einheitliche Listen, Karten, Eingabefelder, Filter, Aktionen, Tastatur-Fokus und responsive Darstellung; zusätzliche Filter bleiben bei aktiver Auswahl geöffnet.
+- Erweiterte Kunden- und Artikelsuche mit Kontakt, Ort, Telefon, PLZ, Barcode, Lagerort und Hersteller in der globalen Suche.
+- Bankabgleich: 25 Buchungen pro Seite, vorberechnete Zuordnungsvorschläge, gezielte Rechnungssuche und Verknüpfung mit zugeordneten Rechnungen. Keine automatische Buchung.
+- Wiederkehrende Rechnungen: 50 Pläne pro Seite, Filter für fällige Pläne und konsistente Intervalle von 1 bis 36 Monaten.
+- Artikelliste und CSV: Filter für negative Bestände; Auswertungen mit Zeitraumauswahl und vergleichbaren Monatsbalken für Rechnungen, Zahlungen und Gutschriften.
+- Vorlageneditor: Tastaturbedienung der Register und vereinheitlichte Darstellung; Einstellungen mit direkten Abschnittsverweisen.
+- Zusätzliche Regressionstests für Register, Rechte, Suchfilter, Listen, Bankabgleich und Berichte. Keine neue Datenbankmigration erforderlich.
+
 ## 2.13.0
 
 - Einheitliche, responsive Weboberfläche und Navigation

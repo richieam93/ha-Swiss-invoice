@@ -26,7 +26,10 @@ def read_csv(upload):
     try:
         content = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
-        content = raw.decode('cp1252')
+        try:
+            content = raw.decode('cp1252')
+        except UnicodeDecodeError as exc:
+            raise ValueError('CSV-Zeichencodierung nicht lesbar. Bitte UTF-8 verwenden.') from exc
     sample = content[:4096]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=';,\t')
@@ -34,7 +37,14 @@ def read_csv(upload):
     except csv.Error:
         header = sample.splitlines()[0] if sample.splitlines() else ''
         delimiter = ';' if ';' in header else ','
-    reader = csv.DictReader(io.StringIO(content), delimiter=delimiter)
+    try:
+        return _read_rows(content, delimiter)
+    except csv.Error as exc:
+        raise ValueError('CSV-Datei ungültig oder Feld zu lang.') from exc
+
+
+def _read_rows(content, delimiter):
+    reader = csv.DictReader(io.StringIO(content), delimiter=delimiter, strict=True)
     if not reader.fieldnames:
         raise ValueError('CSV-Kopfzeile fehlt')
     fields = [str(f or '').strip().lower() for f in reader.fieldnames]

@@ -10,14 +10,26 @@
   const clear=()=>{error.hidden=true;error.textContent='';};
   function activate(key,refresh=true){
     tab=key;
-    document.querySelectorAll('[data-unified-tab]').forEach(b=>{const on=b.dataset.unifiedTab===key;b.setAttribute('aria-selected',String(on));$('panel-'+b.dataset.unifiedTab).hidden=!on;});
+    document.querySelectorAll('[data-unified-tab]').forEach(b=>{const on=b.dataset.unifiedTab===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;$('panel-'+b.dataset.unifiedTab).hidden=!on;});
     form.dispatchEvent(new Event('unifiedtab'));
     if(key==='preview'&&refresh)preview();
   }
   function target(id,part=tab){return base+'/templates?template_id='+encodeURIComponent(id)+'&tab='+encodeURIComponent(part);}
   const abandon=()=>{if(busy||form.dataset.uploading){fail('Bitte laufenden Vorgang abschliessen.');return false;}return !dirty||window.confirm('Ungespeicherte Änderungen verwerfen?');};
   function navigate(url){dirty=false;window.location.assign(url);}
-  document.querySelectorAll('[data-unified-tab]').forEach(b=>b.addEventListener('click',()=>activate(b.dataset.unifiedTab)));
+  const tabs=[...document.querySelectorAll('[data-unified-tab]')];
+  tabs.forEach((button,index)=>{
+    button.addEventListener('click',()=>activate(button.dataset.unifiedTab));
+    button.addEventListener('keydown',event=>{
+      let next=index;
+      if(event.key==='ArrowRight')next=(index+1)%tabs.length;
+      else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;
+      else if(event.key==='Home')next=0;
+      else if(event.key==='End')next=tabs.length-1;
+      else return;
+      event.preventDefault();activate(tabs[next].dataset.unifiedTab);tabs[next].focus();
+    });
+  });
   form.addEventListener('input',e=>{if(e.target.id!=='tpl-preview-kind'&&e.target.id!=='designer-snap'&&!e.target.id.startsWith('d-'))mark();});
   form.addEventListener('change',e=>{if(e.target.id!=='tpl-preview-kind'&&e.target.id!=='designer-snap'&&!e.target.id.startsWith('d-'))mark();});
   form.addEventListener('layoutchange',mark);

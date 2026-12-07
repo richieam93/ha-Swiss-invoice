@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from .version import VERSION
+from .workspaces import page_navigation
 from .db import initialize, transaction, one, allrows, audit, db_connect, next_user_id, next_company_id
 from .business_profile import BUSINESS_TYPES, parse_profile
 from .billing import (dec, cents, money, num, percent, hash_password, check_password, discount_details,
@@ -220,6 +221,7 @@ def create_app(data_dir=None):
             'site_login_logo':bool(site_logo_path(root)),
             'ingress_prefix':getattr(request.state, 'ingress_prefix', ''),
             'today':date.today().isoformat(), 'year':date.today().year,
+            'workspace':page_navigation(request.url.path, name, context, selected_company['role'] if selected_company else ''),
             'storage_scope': hmac.new(secret_key.encode(), f"browser-storage:{user['id']}:{user['session_nonce']}".encode(), hashlib.sha256).hexdigest()[:24] if user else '', **context
         })
 
@@ -242,7 +244,8 @@ def create_app(data_dir=None):
         return response
 
     async def form(request):
-        data = await request.form()
+        # 150 document lines contain up to 1500 multipart text fields.
+        data = await request.form(max_fields=2500, max_files=20)
         token = str(data.get('_csrf',''))
         expected = str(request.session.get('csrf',''))
         if not expected or len(token) != len(expected) or not hmac.compare_digest(token.encode('utf-8'), expected.encode('utf-8')):
@@ -254,6 +257,12 @@ def create_app(data_dir=None):
             await data.close()
             raise HTTPException(409, 'Geschäft gewechselt. Bitte Seite neu laden.')
         return data
+
+    def form_id(data, key='id'):
+        raw = str(data.get(key) or '0').strip()
+        if not re.fullmatch(r'[0-9]{1,19}', raw) or int(raw) > 2**63-1:
+            raise HTTPException(422, 'Ungültige Datensatz-ID. Bitte Seite neu laden.')
+        return int(raw)
 
     def fetch(con, tab, cid, rid):
         if tab not in ('customers','items','invoices','recurrings'):
@@ -337,7 +346,7 @@ def create_app(data_dir=None):
             target = sub / f'{uuid.uuid4().hex}.jpg'
             image.save(target, format='JPEG', quality=88, optimize=True)
             return str(target.relative_to(root))
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
             raise ValueError('Nur gueltige JPG-/PNG-/WEBP-Bilder erlaubt') from exc
 
     def next_number(con, cid, kind, company, invoice_year=None):
@@ -1360,8 +1369,8 @@ def create_app(data_dir=None):
         if sort not in ('name','newest','city'):
             raise HTTPException(400, 'Ungueltige Sortierung')
         clauses = ['company_id=?','active=?',
-            "(name LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' OR number LIKE ? ESCAPE '!' OR city LIKE ? ESCAPE '!')"]
-        args = [cid,0 if archived else 1,*([list_query(q)]*4)]
+            "(name LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!' OR number LIKE ? ESCAPE '!' OR city LIKE ? ESCAPE '!' OR contact LIKE ? ESCAPE '!' OR phone LIKE ? ESCAPE '!' OR zip LIKE ? ESCAPE '!')"]
+        args = [cid,0 if archived else 1,*([list_query(q)]*7)]
         if group:
             clauses.append('group_name=?');args.append(group[:100])
         order={'name':'name COLLATE NOCASE,id','newest':'id DESC','city':'city COLLATE NOCASE,name COLLATE NOCASE'}[sort]
@@ -1413,22 +1422,30 @@ def create_app(data_dir=None):
         return view(request,'customer_form.html',customer=row,editing=True)
 
     @app.get('/customers/{rid}')
-    async def customer_detail(request:Request,rid:int):
+    async def customer_detail(request:Request,rid:int,page:int=1,payment_page:int=1):
         user,co=current(request)
         with transaction(db_path) as con:
             customer=fetch(con,'customers',co['id'],rid)
-            invoices=[dict(x) for x in allrows(con, '''SELECT * FROM invoices
-                WHERE company_id=? AND customer_id=? ORDER BY id DESC LIMIT 200''',(co['id'],rid))]
-            payments=[dict(x) for x in allrows(con, '''SELECT p.*,i.number,i.currency
-                FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.company_id=p.company_id
-                WHERE p.company_id=? AND i.customer_id=? ORDER BY p.id DESC LIMIT 100''',(co['id'],rid))]
+            args=(co['id'],rid)
+            invoice_where=' FROM invoices WHERE company_id=? AND customer_id=?'
+            payment_where=''' FROM payments p JOIN invoices i ON i.id=p.invoice_id AND i.company_id=p.company_id
+                WHERE p.company_id=? AND i.customer_id=?'''
+            invoice_count=one(con,'SELECT COUNT(*) AS n'+invoice_where,args)['n']
+            payment_count=one(con,'SELECT COUNT(*) AS n'+payment_where,args)['n']
+            page,pages=checked_page(page,invoice_count,25)
+            payment_page,payment_pages=checked_page(payment_page,payment_count,25)
+            invoices=[dict(x) for x in allrows(con,'SELECT *'+invoice_where+' ORDER BY id DESC LIMIT 25 OFFSET ?',(*args,25*(page-1)))]
+            payments=[dict(x) for x in allrows(con,'SELECT p.*,i.number,i.currency'+payment_where+' ORDER BY p.id DESC LIMIT 25 OFFSET ?',(*args,25*(payment_page-1)))]
+            outstanding={currency:Decimal('0') for currency in ('CHF','EUR')}
+            for row in con.execute('SELECT currency,total,paid_total'+invoice_where+" AND kind='invoice' AND status NOT IN ('draft','cancelled')",args):
+                if row['currency'] in outstanding:
+                    outstanding[row['currency']]+=cents(row['total'])-cents(row['paid_total'])
         for inv in invoices:
             inv['display_status']=invoice_status(inv)
-        outstanding={currency:sum((cents(i['total'])-cents(i['paid_total']) for i in invoices
-                     if i['kind']=='invoice' and i['currency']==currency
-                     and i['status'] not in ('draft','cancelled')) ,Decimal('0')) for currency in ('CHF','EUR')}
         return view(request,'customer_detail.html',customer=customer,invoices=invoices,
-                    payments=payments,outstanding=outstanding)
+                    payments=payments,outstanding=outstanding,page=page,pages=pages,
+                    payment_page=payment_page,payment_pages=payment_pages,
+                    invoice_count=invoice_count,payment_count=payment_count)
 
 
     @app.get('/customers/{rid}/statement.pdf')
@@ -1470,7 +1487,7 @@ def create_app(data_dir=None):
     async def customer_save(request:Request):
         user,co=current(request,'editor')
         data=await form(request)
-        rid=int(data.get('id') or 0)
+        rid=form_id(data)
         try:
             with transaction(db_path,True) as con:
                 if rid:
@@ -1503,8 +1520,10 @@ def create_app(data_dir=None):
             raise HTTPException(400, 'Ungueltiger Artikel-Filter')
         clauses=['company_id=?','active=?',"(name LIKE ? ESCAPE '!' OR sku LIKE ? ESCAPE '!' OR category LIKE ? ESCAPE '!' OR lagerort LIKE ? ESCAPE '!' OR barcode LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM item_suppliers l JOIN suppliers s ON s.id=l.supplier_id AND s.company_id=l.company_id WHERE l.company_id=items.company_id AND l.item_id=items.id AND (s.name LIKE ? ESCAPE '!' OR l.supplier_sku LIKE ? ESCAPE '!')))" ]
         args=[cid,0 if archived else 1,*([list_query(q)]*7)]
-        if low:
+        if low == 1:
             clauses.append('track_stock=1 AND CAST(stock AS REAL)<=CAST(reorder_point AS REAL)')
+        elif low == 2:
+            clauses.append('CAST(stock AS REAL)<0')
         if kind:
             clauses.append('kind=?');args.append(kind)
         if category:
@@ -1519,22 +1538,22 @@ def create_app(data_dir=None):
     async def items(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name',page:int=1,lagerort:str=''):
         user,co=current(request)
         with transaction(db_path) as con:
-            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort,lagerort)
+            where,args,order=filtered_items(con,co['id'],q,low,kind,category,archived==1,sort,lagerort)
             count=one(con,'SELECT COUNT(*) AS n FROM items'+where,args)['n']
             page,pages=checked_page(page,count)
             rows=[dict(x) for x in allrows(con,'SELECT * FROM items'+where+' ORDER BY '+order+' LIMIT 50 OFFSET ?',(*args,(page-1)*50))]
             categories=[r['category'] for r in allrows(con,"SELECT DISTINCT category FROM items WHERE company_id=? AND active=1 AND category!='' ORDER BY category",(co['id'],))]
             locations=catalog.choices(con,co['id'])['lagerort']
-        query=urlencode({'q':q,'low':int(low==1),'kind':kind,'category':category,'lagerort':lagerort,
+        query=urlencode({'q':q,'low':low if low in (1,2) else 0,'kind':kind,'category':category,'lagerort':lagerort,
                          'archived':int(archived==1),'sort':sort})
-        return view(request,'items.html',items=rows,q=q,low=(low==1),kind=kind,category=category,
+        return view(request,'items.html',items=rows,q=q,low=low if low in (1,2) else 0,kind=kind,category=category,
                     categories=categories,archived=(archived==1),sort=sort,count=count,page=page,pages=pages,filter_query=query,locations=locations,lagerort=lagerort)
 
     @app.get('/items/list.csv')
     async def items_filtered_csv(request:Request,q:str='',low:int=0,kind:str='',category:str='',archived:int=0,sort:str='name',lagerort:str=''):
         user,co=current(request)
         with transaction(db_path) as con:
-            where,args,order=filtered_items(con,co['id'],q,low==1,kind,category,archived==1,sort,lagerort)
+            where,args,order=filtered_items(con,co['id'],q,low,kind,category,archived==1,sort,lagerort)
             rows=allrows(con,'SELECT sku,name,kind,category,cost,price,tax_rate,stock,track_stock,reorder_point,unit,lagerort,product_group,barcode,manufacturer FROM items'+where+' ORDER BY '+order,args)
         headers=['Artikelnummer','Name','Typ','Kategorie','Einkauf','Verkauf','MWST','Lagerbestand','Lager aktiv','Mindestbestand','Einheit','Lagerort','Produktgruppe','Barcode','Hersteller']
         return csv_download('artikel-auswahl.csv',headers,[[r[k] for k in r.keys()] for r in rows],numeric=tuple(range(4,10)))
@@ -1614,7 +1633,7 @@ def create_app(data_dir=None):
     async def supplier_save(request:Request):
         user,co=current(request,'editor'); data=await form(request)
         try:
-            sid=int(data.get('id') or 0)
+            sid=form_id(data)
             fields=('number','name','contact','email','phone','street','building','zip','city','country')
             vals=[str(data.get(k,'')).strip()[:200] for k in fields]
             if not vals[0] or not vals[1]: raise ValueError('Lieferantennummer und Name erforderlich')
@@ -1711,7 +1730,7 @@ def create_app(data_dir=None):
     async def item_save(request:Request):
         user,co=current(request,'editor')
         data=await form(request)
-        rid=int(data.get('id') or 0)
+        rid=form_id(data)
         try:
             name=str(data.get('name','')).strip()
             if not name:raise ValueError('Artikelname fehlt')
@@ -2054,7 +2073,7 @@ def create_app(data_dir=None):
         kind=str(data.get('kind','invoice'))
         if kind not in ('invoice','quote','credit'):
             raise HTTPException(400,'Ungueltige Belegart')
-        rid=int(data.get('id') or 0)
+        rid=form_id(data)
         try:
             with transaction(db_path) as con:
                 old=None
@@ -2120,8 +2139,7 @@ def create_app(data_dir=None):
         if kind not in ('invoice','quote','credit'):
             raise HTTPException(400,'Ungueltige Belegart.')
         try:
-            rid=int(data.get('id') or 0)
-            if rid<0:raise ValueError('Ungueltiger Entwurf.')
+            rid=form_id(data)
             if not any(v.strip() for v in data.getlist('description[]')):
                 raise ValueError('Mindestens eine Position erforderlich.')
             with transaction(db_path,True) as con:
@@ -2174,7 +2192,7 @@ def create_app(data_dir=None):
     async def invoice_save(request:Request):
         user,co=current(request,'editor')
         data=await form(request)
-        rid=int(data.get('id') or 0)
+        rid=form_id(data)
         kind=str(data.get('kind','invoice'))
         if kind not in ('invoice','quote','credit'):raise HTTPException(400)
         try:
@@ -2515,9 +2533,13 @@ def create_app(data_dir=None):
     @app.post('/invoices/{rid}/recurring')
     async def recurring_save(request:Request,rid:int):
         user,co=current(request,'editor');data=await form(request)
-        months=int(data.get('interval_months',1))
-        if not (1<=months<=36):raise HTTPException(400)
-        next_date=valid_date(data.get('next_date'))
+        try:
+            months=int(data.get('interval_months',1))
+            if not 1<=months<=36: raise ValueError('Intervall muss zwischen 1 und 36 Monaten liegen.')
+            next_date=valid_date(data.get('next_date'))
+            if not 2000<=int(next_date[:4])<=2100: raise ValueError('Datum ausserhalb des erlaubten Bereichs')
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400,str(exc)) from exc
         with transaction(db_path,True) as con:
             inv=fetch(con,'invoices',co['id'],rid)
             if inv['kind']!='invoice':raise HTTPException(400)
@@ -2528,25 +2550,32 @@ def create_app(data_dir=None):
         return redirect('/recurring')
 
     @app.get('/recurring')
-    async def recurring_index(request:Request,status:str='active',q:str=''):
+    async def recurring_index(request:Request,status:str='active',q:str='',page:int=1):
         user,co=current(request)
-        if status not in ('active','paused','all'):
+        if status not in ('active','paused','all','due'):
             raise HTTPException(400,'Ungueltiger Status')
         conditions=['r.company_id=?',"(i.number LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!')"]
         args=[co['id'],list_query(q),list_query(q)]
-        if status!='all':
-            conditions.append('r.active=?');args.append(int(status=='active'))
-        with transaction(db_path) as con:
-            rows=[dict(x) for x in allrows(con,'''SELECT r.*,i.number,i.total,i.currency,c.name AS customer_name
-                FROM recurrings r JOIN invoices i ON i.id=r.source_invoice_id AND i.company_id=r.company_id
+        if status in ('active','paused','due'):
+            conditions.append('r.active=?');args.append(int(status!='paused'))
+        if status=='due':
+            conditions.append('r.next_date<=?');args.append(date.today().isoformat())
+        base = """ FROM recurrings r JOIN invoices i ON i.id=r.source_invoice_id AND i.company_id=r.company_id
                 LEFT JOIN customers c ON c.id=i.customer_id AND c.company_id=r.company_id
-                WHERE '''+' AND '.join(conditions)+' ORDER BY r.active DESC,r.next_date ASC LIMIT 300',args)]
+                WHERE """+' AND '.join(conditions)
+        with transaction(db_path) as con:
+            count=one(con,'SELECT COUNT(*) AS n'+base,args)['n']
+            page,pages=checked_page(page,count)
+            rows=[dict(x) for x in allrows(con,'SELECT r.*,i.number,i.total,i.currency,c.name AS customer_name'+base+
+                ' ORDER BY r.active DESC,r.next_date ASC,r.id ASC LIMIT 50 OFFSET ?',(*args,50*(page-1)))]
             active_count=one(con,'SELECT COUNT(*) AS n FROM recurrings WHERE company_id=? AND active=1',(co['id'],))['n']
             paused_count=one(con,'SELECT COUNT(*) AS n FROM recurrings WHERE company_id=? AND active=0',(co['id'],))['n']
+            due_count=one(con,'SELECT COUNT(*) AS n FROM recurrings WHERE company_id=? AND active=1 AND next_date<=?',(co['id'],date.today().isoformat()))['n']
         for row in rows:
             row['due']=bool(row['active'] and row['next_date']<=date.today().isoformat())
         return view(request,'recurring.html',recurrings=rows,selected_status=status,q=q,
-                    active_count=active_count,paused_count=paused_count)
+                    active_count=active_count,paused_count=paused_count,due_count=due_count,
+                    count=count,page=page,pages=pages,filter_query=urlencode({'status':status,'q':q}))
 
     @app.post('/recurring/{rid}/schedule')
     async def recurring_schedule(request:Request,rid:int):
@@ -2554,8 +2583,8 @@ def create_app(data_dir=None):
         data=await form(request)
         try:
             months=int(str(data.get('interval_months','')))
-            if months not in (1,2,3,6,12):
-                raise ValueError('Erlaubte Intervalle: 1, 2, 3, 6 oder 12 Monate')
+            if not 1<=months<=36:
+                raise ValueError('Erlaubte Intervalle: 1 bis 36 Monate')
             next_date=valid_date(str(data.get('next_date','')))
             if not 2000<=int(next_date[:4])<=2100:
                 raise ValueError('Datum ausserhalb des erlaubten Bereichs')
@@ -2682,8 +2711,9 @@ def create_app(data_dir=None):
             'Content-Disposition':'attachment; filename="Swiss-invoice-RX-Archiv-Auswahl.zip"'})
 
     @app.get('/bank')
-    async def bank_list(request: Request, status: str = 'open', q: str = '', currency: str = ''):
+    async def bank_list(request: Request, status: str = 'open', q: str = '', currency: str = '', page: int = 1, invoice_q: str = ''):
         user, co = current(request)
+        invoice_q = invoice_q.strip()[:80] if co['role'] != 'viewer' else ''
         if status not in ('open', 'matched', 'ignored', 'all'):
             status = 'open'
         if currency not in ('','CHF','EUR'):
@@ -2694,46 +2724,57 @@ def create_app(data_dir=None):
             bank_criteria.append('bt.currency=?');bank_args.append(currency)
         if status!='all':
             bank_criteria.append('bt.status=?');bank_args.append(status)
+        criteria=' AND '.join(bank_criteria)
         with transaction(db_path) as con:
-            entries=[dict(r) for r in allrows(con, '''SELECT bt.*,i.number AS matched_number
+            count=one(con,'SELECT COUNT(*) AS n FROM bank_transactions bt WHERE '+criteria,bank_args)['n']
+            page,pages=checked_page(page,count,25)
+            entries=[dict(r) for r in allrows(con, """SELECT bt.*,i.number AS matched_number,i.id AS matched_invoice_id
                 FROM bank_transactions bt LEFT JOIN payments p ON p.id=bt.payment_id AND p.company_id=bt.company_id
                 LEFT JOIN invoices i ON i.id=p.invoice_id AND i.company_id=bt.company_id
-                WHERE '''+' AND '.join(bank_criteria)+' ORDER BY bt.id DESC LIMIT 250',bank_args)]
+                WHERE """+criteria+' ORDER BY bt.id DESC LIMIT 25 OFFSET ?',(*bank_args,25*(page-1)))]
             counts = {r['status']: r['n'] for r in allrows(con,
                 'SELECT status, COUNT(*) AS n FROM bank_transactions WHERE company_id=? GROUP BY status',
                 (co['id'],))}
-            open_invoices = [dict(r) for r in allrows(con, '''SELECT i.id,i.number,i.total,i.paid_total,i.currency,
-                c.name AS customer_name FROM invoices i LEFT JOIN customers c
-                ON c.id=i.customer_id AND c.company_id=i.company_id
-                WHERE i.company_id=? AND i.kind='invoice' AND i.status NOT IN ('draft','cancelled')
-                ORDER BY i.due_date ASC LIMIT 1000''', (co['id'],))]
-        open_invoices = [i for i in open_invoices if cents(i['total']) > cents(i['paid_total'])]
+            open_invoices = []
+            if co['role']!='viewer' and any(e['status']=='open' for e in entries):
+                open_invoices = [dict(r) for r in allrows(con, """SELECT i.id,i.number,i.total,i.paid_total,i.currency,
+                    c.name AS customer_name FROM invoices i LEFT JOIN customers c
+                    ON c.id=i.customer_id AND c.company_id=i.company_id
+                    WHERE i.company_id=? AND i.kind='invoice' AND i.status NOT IN ('draft','cancelled')
+                    AND (i.number LIKE ? ESCAPE '!' OR COALESCE(c.name,'') LIKE ? ESCAPE '!')
+                    ORDER BY i.due_date ASC,i.id ASC""", (co['id'],list_query(invoice_q),list_query(invoice_q)))]
+        # Prepare references and remaining amounts once, not once for each bank entry.
+        candidates = {}
+        for inv in open_invoices:
+            remaining=cents(inv['total'])-cents(inv['paid_total'])
+            if remaining<=0: continue
+            seed=f"{co['id']:05d}{inv['id']:012d}"
+            inv['remaining']=remaining
+            inv['references']=(qrr_reference(seed),scor_reference('INV'+seed))
+            candidates.setdefault(inv['currency'],[]).append(inv)
         for e in entries:
-            # Vorschlaege sind nur Hinweise und buchen NIE selbststaendig.
-            choices = []
-            label = (e['payment_reference'] + ' ' + e['message'] + ' ' + e['bank_reference']).upper()
-            norm_ref = re.sub(r'\s+', '', e['payment_reference']).upper()
-            for inv in open_invoices:
-                if inv['currency'] != e['currency']:
-                    continue
-                due = cents(inv['total']) - cents(inv['paid_total'])
-                if due < cents(e['amount']):
-                    continue
-                seed = f"{co['id']:05d}{inv['id']:012d}"
-                expected = None
-                if norm_ref:
-                    expected = norm_ref in (qrr_reference(seed), scor_reference('INV' + seed))
-                matches_number = inv['number'].upper() in label
-                amount_matches = due == cents(e['amount'])
-                priority = 0 if expected else 1 if matches_number else 2 if amount_matches else 3
-                choices.append((priority, inv))
-            choices.sort(key=lambda pair: (pair[0], pair[1]['number']))
-            e['suggestions'] = [dict(inv, is_suggestion=priority < 2,
-                                      remaining=cents(inv['total'])-cents(inv['paid_total']))
-                                for priority, inv in choices[:50]]
-            e['has_more_choices'] = len(choices) > 50
-        return view(request, 'bank.html', entries=entries, selected_status=status,
-                    counts=counts, bank_iban=co.get('iban') or '',q=q,currency=currency)
+            e['suggestions']=[]
+            e['has_more_choices']=False
+            if e['status']!='open' or co['role']=='viewer': continue
+            choices=[]
+            label=(e['payment_reference']+' '+e['message']+' '+e['bank_reference']).upper()
+            norm_ref=re.sub(r'\s+', '', e['payment_reference']).upper()
+            amount=cents(e['amount'])
+            for inv in candidates.get(e['currency'],()):
+                if inv['remaining']<amount: continue
+                expected=bool(norm_ref and norm_ref in inv['references'])
+                matches_number=inv['number'].upper() in label
+                amount_matches=inv['remaining']==amount
+                priority=0 if expected else 1 if matches_number else 2 if amount_matches else 3
+                choices.append((priority,inv))
+            choices.sort(key=lambda pair:(pair[0],pair[1]['number'],pair[1]['id']))
+            e['suggestions']=[dict(inv,is_suggestion=priority<2) for priority,inv in choices[:50]]
+            e['has_more_choices']=len(choices)>50
+        filters = {'status':status,'q':q,'currency':currency}
+        if invoice_q: filters['invoice_q'] = invoice_q
+        return view(request,'bank.html',entries=entries,selected_status=status,counts=counts,
+                    bank_iban=co.get('iban') or '',q=q,currency=currency,count=count,page=page,pages=pages,
+                    invoice_q=invoice_q,filter_query=urlencode(filters))
 
     @app.post('/bank/import')
     async def bank_import(request: Request):
@@ -2781,7 +2822,7 @@ def create_app(data_dir=None):
         user, co = current(request, 'editor')
         data = await form(request)
         try:
-            invoice_id = int(data.get('invoice_id') or 0)
+            invoice_id = form_id(data, 'invoice_id')
             with transaction(db_path, True) as con:
                 entry = one(con, 'SELECT * FROM bank_transactions WHERE id=? AND company_id=?',
                             (bank_id, co['id']))
@@ -2930,14 +2971,23 @@ def create_app(data_dir=None):
         for pay in payments:
             per_month.setdefault(pay['paid_at'][:7],{'billed':Decimal('0'),'paid':Decimal('0'),'credit':Decimal('0')})['paid']+=cents(pay['amount'])
         monthly=[{'month':month,**v} for month,v in sorted(per_month.items())]
-        monthly_total=max((row['billed'] for row in monthly),default=Decimal('0')) or Decimal('1')
-        for row in monthly:row['width']=float(row['billed']/monthly_total*100)
+        monthly_total=max((abs(row[key]) for row in monthly[-24:] for key in ('billed','paid','credit')),default=Decimal('0')) or Decimal('1')
+        for row in monthly:
+            row['width']=float(abs(row['billed'])/monthly_total*100)
+            row['paid_width']=float(abs(row['paid'])/monthly_total*100)
+            row['credit_width']=float(abs(row['credit'])/monthly_total*100)
         return {'months':monthly[-24:],'all_months':monthly,'taxes':sorted(tax_totals.items()),
                 'biggest':sorted(customer_totals.values(),key=lambda x:x['total'],reverse=True)[:8],
                 'billed':sum((cents(i['total']) for i in invoices),Decimal('0')),
                 'credits':sum((cents(i['total']) for i in credits),Decimal('0')),
                 'paid':sum((cents(p['amount']) for p in payments),Decimal('0')),
                 'invoice_count':len(invoices),'payment_count':len(payments)}
+
+    def report_periods():
+        today=date.today()
+        return [('Diesen Monat',today.replace(day=1).isoformat(),today.isoformat()),
+                ('Dieses Jahr',today.replace(month=1,day=1).isoformat(),today.isoformat()),
+                ('Letztes Jahr',date(today.year-1,1,1).isoformat(),date(today.year-1,12,31).isoformat())]
 
     @app.get('/reports')
     async def reports(request:Request,currency:str='',date_from:str='',date_to:str=''):
@@ -2947,7 +2997,8 @@ def create_app(data_dir=None):
             values=report_dataset(con,co['id'],currency,date_from,date_to)
         values.pop('all_months',None)
         return view(request,'reports.html',selected_currency=currency,
-                    date_from=date_from,date_to=date_to,**values)
+                    date_from=date_from,date_to=date_to,
+                    periods=report_periods(),**values)
 
     @app.get('/reports/summary.csv')
     async def reports_summary_csv(request:Request,currency:str='CHF',date_from:str='',date_to:str=''):
@@ -3672,23 +3723,8 @@ def create_app(data_dir=None):
         # Nur globaler Superadmin darf ALLE Firmen/Benutzer sichern.
         if not user['is_superadmin']:
             raise HTTPException(403,'Nur der Installationsadministrator darf das Gesamtbackup exportieren')
-        dest=root/'backups'/('backup-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.zip')
-        temp_db=root/'backups'/('snapshot-'+uuid.uuid4().hex+'.sqlite3')
-        src=db_connect(db_path)
-        dst=db_connect(temp_db)
-        try:
-            src.backup(dst)
-        finally:
-            src.close();dst.close()
-        try:
-            with zipfile.ZipFile(dest,'w',compression=zipfile.ZIP_DEFLATED) as z:
-                z.write(temp_db,'rechnung.sqlite3')
-                for folder in ('uploads','archive'):
-                    for file in (root/folder).rglob('*'):
-                        if file.is_file():z.write(file,str(file.relative_to(root)))
-                z.writestr('README.txt','Swiss-invoice-RX Backup. Enthält Daten ALLER Firmen inklusive Benutzer. Vertraulich aufbewahren.\n')
-        finally:
-            temp_db.unlink(missing_ok=True)
+        from backup_cli import make_backup
+        dest=make_backup(root)
         with transaction(db_path,True) as con:audit(con,co['id'],user['id'],'Gesamtbackup erstellt',dest.name)
         return FileResponse(dest,media_type='application/zip',filename=dest.name)
 
@@ -3711,7 +3747,7 @@ def create_app(data_dir=None):
             events=[dict(x) for x in allrows(con,'SELECT a.*,u.full_name '+base+' ORDER BY a.id DESC LIMIT 50 OFFSET ?',(*args,(page-1)*50))]
         query=urlencode({'q':q,'date_from':date_from,'date_to':date_to})
         return view(request,'activity.html',events=events,q=q,date_from=date_from,date_to=date_to,
-                    count=count,page=page,pages=pages,filter_query=query)
+                    count=count,page=page,pages=pages,filter_query=query,periods=report_periods())
 
     @app.get('/activity.csv')
     async def activity_export(request:Request,q:str='',date_from:str='',date_to:str=''):

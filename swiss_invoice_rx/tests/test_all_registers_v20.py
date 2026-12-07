@@ -12,6 +12,8 @@ from app.main import create_app
 from app.billing import hash_password
 
 
+from app.version import VERSION
+
 class AllRegisters20Tests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -233,7 +235,7 @@ class AllRegisters20Tests(unittest.TestCase):
                     '/qr-test','/team','/activity','/backup','/systemcheck','/help'):
             res=self.client.get(url)
             self.assertEqual(res.status_code,200,f'{url}: {res.text[:100]}')
-            self.assertIn('Swiss-invoice-RX 2.13.0',res.text)
+            self.assertIn(f'Swiss-invoice-RX {VERSION}',res.text)
         self.assertIn('einfach nutzen',self.client.get('/help').text)
 
 if __name__=='__main__':
