@@ -7,6 +7,7 @@
     <h1>Benutzer &amp; Berechtigungen</h1>
     <p>Geschäftszuordnung und Zugriffsrechte verwalten.</p>
   </div>
+  {% if user.is_superadmin or user.global_company_role=='admin' %}<div class="page-actions"><a class="btn btn-primary" href="{{ ingress_prefix }}/admin-center?tab={{ 'users' if user.is_superadmin or user.can_reset_passwords else 'businesses' }}">Zentrale Verwaltung</a></div>{% endif %}
 </div>
 
 <div class="hi-team-layout">
@@ -66,10 +67,11 @@
         <tr>
           <td data-label="Benutzer"><b>{{ m.full_name }}</b><div class="subtext">{{ m.email }}</div>
             {% if m.id==user.id %}<div class="subtext">Eigenes Konto</div>{% endif %}
-            {% if m.is_superadmin %}<div class="subtext">Hauptadministrator (alle eigenen Geschäftszugriffe)</div>
-            {% elif m.restricted_company_id==active_company.id %}<div class="subtext">🔒 Nur dieses Geschäft</div>
+            {% if user.is_superadmin or (user.global_company_role=='admin' and user.can_reset_passwords and not m.is_superadmin and not m.global_company_role and m.id!=user.id) %}<a class="btn btn-sm mt-2" href="{{ ingress_prefix }}/admin-center?tab=users&amp;uid={{ m.id }}">{{ 'Rechte / Passwort' if user.is_superadmin else 'Passwort zurücksetzen' }}</a>{% endif %}
+            {% if m.is_superadmin %}<div class="subtext">Hauptadministrator (Installationsverwaltung)</div>
+            {% elif m.global_company_role %}<div class="subtext">Geschäftsübergreifendes Konto</div>{% elif m.restricted_company_id==active_company.id %}<div class="subtext">🔒 Nur dieses Geschäft</div>
             {% else %}<div class="subtext">Mehrfachzugriff möglich</div>{% endif %}
-            {% if user.is_superadmin and not m.is_superadmin and m.restricted_company_id==active_company.id and businesses|length>1 %}
+            {% if user.is_superadmin and not m.is_superadmin and not m.global_company_role and m.restricted_company_id==active_company.id and businesses|length>1 %}
             <details class="hi-team-advanced mt-2"><summary>Anderes Geschäft zuweisen</summary>
               <form action="{{ ingress_prefix }}/team/{{ m.id }}/move" method="post" class="mt-2">
                 <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
@@ -83,7 +85,7 @@
           </td>
           <td data-label="Rolle">{% if m.role=='admin' %}<strong>Geschäftsleitung</strong>{% elif m.role=='editor' %}Mitarbeiter{% else %}Leser{% endif %}</td>
           <td data-label="Rechte ändern" data-wide="true">
-          {% if m.is_superadmin and not user.is_superadmin %}<span class="small-help">Nur Hauptadministrator</span>{% else %}
+          {% if m.global_company_role or (m.is_superadmin and not user.is_superadmin) %}<span class="small-help">Nur Hauptadministrator</span>{% else %}
             <form class="hi-inline-form" action="{{ ingress_prefix }}/team/{{ m.id }}/role" method="post">
               <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
               <select name="role" aria-label="Rolle von {{ m.full_name }}">
@@ -96,10 +98,10 @@
           {% endif %}
           </td>
           <td data-label="Aktion" data-wide="true">
-          {% if m.id!=user.id and (not m.is_superadmin or user.is_superadmin) %}
+          {% if m.id!=user.id and not m.global_company_role and (not m.is_superadmin or user.is_superadmin) %}
             <form action="{{ ingress_prefix }}/team/{{ m.id }}/remove" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}{% if m.memberships_count == 1 and not m.is_superadmin %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Benutzerkonto endgültig löschen? Die E-Mail-Adresse wird für neue Konten frei. Bestehende Belege und Protokolle bleiben erhalten.">Benutzer löschen</button>{% else %}<button type="submit" class="btn btn-sm btn-danger" data-confirm="Zugriff auf dieses Geschäft entfernen? Das Konto bleibt für andere Geschäfte bestehen.">Zugriff entfernen</button>{% endif %}</form>
           {% else %}<span class="small-help">Geschützt</span>{% endif %}
-          {% if m.id != user.id and not m.is_superadmin and m.memberships_count == 1 and (m.role != 'admin' or admin_count > 1) %}
+          {% if m.id != user.id and not m.is_superadmin and not m.global_company_role and m.memberships_count == 1 and (m.role != 'admin' or admin_count > 1) %}
             <form action="{{ ingress_prefix }}/team/{{ m.id }}/own-business" method="post" class="mt-2">
               <input type="hidden" name="_csrf" value="{{ csrf }}">{% if active_company %}<input type="hidden" name="_company_scope" value="{{ active_company.id }}">{% endif %}
               <button type="submit" class="btn btn-sm" data-confirm="Diesem Benutzer sofort den bisherigen Geschäftszugriff entziehen und stattdessen die Einrichtung eines eigenen Geschäfts erlauben? Bestehende Rechnungen verbleiben im bisherigen Geschäft.">Eigenes Geschäft einrichten lassen</button>

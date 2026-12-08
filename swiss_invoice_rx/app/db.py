@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS users (
  restricted_company_id INTEGER DEFAULT NULL,
  can_create_company INTEGER NOT NULL DEFAULT 0,
  invited_from_company_id INTEGER DEFAULT NULL,
+ global_company_role TEXT NOT NULL DEFAULT '' CHECK(global_company_role IN ('','viewer','editor','admin')),
+ can_reset_passwords INTEGER NOT NULL DEFAULT 0 CHECK(can_reset_passwords IN (0,1)),
  is_superadmin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
  failed_logins INTEGER NOT NULL DEFAULT 0, locked_until TEXT DEFAULT '',
  created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -233,7 +235,9 @@ def initialize(path):
             'users': {'session_nonce': "TEXT NOT NULL DEFAULT ''",
                       'restricted_company_id': 'INTEGER DEFAULT NULL',
                       'can_create_company': 'INTEGER NOT NULL DEFAULT 0',
-                      'invited_from_company_id': 'INTEGER DEFAULT NULL'},
+                      'invited_from_company_id': 'INTEGER DEFAULT NULL',
+                      'global_company_role': "TEXT NOT NULL DEFAULT '' CHECK(global_company_role IN ('','viewer','editor','admin'))",
+                      'can_reset_passwords': 'INTEGER NOT NULL DEFAULT 0 CHECK(can_reset_passwords IN (0,1))'},
             'inventory_snapshots': {'type_scope': "TEXT NOT NULL DEFAULT '[\"product\"]'", 'previous_id': 'INTEGER', 'default_reduction': "TEXT NOT NULL DEFAULT '0'"},
             'inventory_lines': {'kind': "TEXT NOT NULL DEFAULT 'product'", 'included': 'INTEGER NOT NULL DEFAULT 1', 'reduction': "TEXT NOT NULL DEFAULT '0'", 'review': "TEXT NOT NULL DEFAULT ''", 'reviewed': 'INTEGER NOT NULL DEFAULT 0'},
             'customers': {'payment_days': 'INTEGER NOT NULL DEFAULT 0'},
@@ -295,7 +299,7 @@ def initialize(path):
         con.execute('INSERT OR IGNORE INTO company_id_counter VALUES(1,0)')
         con.execute('UPDATE company_id_counter SET last_id=MAX(last_id,(SELECT COALESCE(MAX(id),0) FROM companies)) WHERE id=1')
         con.execute('''CREATE TABLE IF NOT EXISTS invoice_revisions (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id), snapshot TEXT NOT NULL, pdf_file TEXT NOT NULL, pdf_sha256 TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, user_id INTEGER)''')
-        con.execute('PRAGMA user_version=17')
+        con.execute('PRAGMA user_version=18')
         con.execute('PRAGMA journal_mode=WAL')
         con.commit()
     finally:

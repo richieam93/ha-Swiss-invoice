@@ -124,3 +124,22 @@
 .advanced-filter-grid .field input,.advanced-filter-grid .field select{width:100%}
 @media(min-width:1251px){.unified-toolbar{top:70px!important}.unified-panel .studio-preview-column{top:245px!important}}
 @media(max-width:640px){.unified-toolbar .unified-tabs{flex-wrap:wrap;overflow:visible}.unified-toolbar .unified-tabs button{flex:1 1 45%;min-width:0;white-space:normal;font-size:12px}.section-index.settings-index nav{gap:4px}.section-index.settings-index a{font-size:11px}}
+
+/* Central administration */
+.admin-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.admin-summary .card{display:flex;flex-direction:column;gap:5px;min-width:0}
+.admin-summary strong{font-size:1.7rem;line-height:1.2;font-variant-numeric:tabular-nums}
+.admin-center-tabs{margin-bottom:16px}
+.admin-filter{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:14px 0}
+.admin-filter .field{flex:1 1 180px;min-width:0;margin:0}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.admin-actions form{margin:0}
+.admin-user-grid{display:grid;grid-template-columns:minmax(230px,.9fr) minmax(0,2fr);gap:16px;align-items:start}
+.admin-user-detail{display:grid;gap:16px;min-width:0}
+.admin-user-list{display:grid;gap:6px;max-height:65vh;overflow:auto}
+.admin-user-link{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--line,#d6dbe4);border-radius:8px;padding:10px;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.admin-user-link small{display:block;opacity:.78;font-size:.78rem;margin-top:3px}
+.admin-user-link.selected{outline:2px solid var(--accent,#2563eb);outline-offset:-2px}
+.admin-user-detail h3{margin-top:16px}
+@media(max-width:850px){.admin-user-grid{grid-template-columns:1fr}.admin-user-list{max-height:270px}}
+@media(max-width:560px){.admin-summary{gap:6px}.admin-summary .card{padding:10px}.admin-summary strong{font-size:1.35rem}.admin-summary .small-help{font-size:.72rem}.admin-actions{align-items:stretch;flex-direction:column}.admin-actions .btn{white-space:normal;width:100%}.admin-filter .field{flex-basis:100%}}

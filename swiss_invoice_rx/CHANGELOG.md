@@ -1,5 +1,15 @@
 # Änderungsprotokoll
 
+## 2.15.0 – Zentrale Geschäfts- und Benutzerverwaltung
+
+- Neues, rechtegeschütztes Register Zentrale Verwaltung mit Geschäftsübersicht, Benutzerrechten und Verwaltungsprotokoll.
+- Hauptadministrator kann selbst erstellte Geschäfte anderer Benutzer gezielt freigeben und ohne Inhaberlogin öffnen.
+- Feste Geschäftsrollen und optionale übergreifende Rollen für aktuelle und künftige Geschäfte. Rechteentzug berücksichtigt bestehende Zuordnungen.
+- Sichere Passwort-Resets mit Bestätigung des Administratorpassworts, Passwort-Hashing, Session-Invalidierung und Aufhebung der Anmeldesperre. Optionale Delegation für geschützte Konten ausgeschlossen.
+- Übergreifende Konten sind gegen Änderungen aus der lokalen Benutzerverwaltung geschützt. Neue zentrale Schreibaktionen prüfen Rolle, Sitzung und CSRF.
+- Additive SQLite-Migration auf Schema 18, übergreifende Rechte standardmässig deaktiviert.
+- Regressionstests für Geschäftswechsel, Passwortwiederherstellung, Rollen und Datenisolation.
+
 ## 2.14.1 – Korrekturen nach vertiefter Quellcodeprüfung
 
 - Kundenkonto: offener Saldo über alle Belege, unabhängig von der Seitenansicht; Beleg- und Zahlungshistorie separat blätterbar, Stornos sichtbar.

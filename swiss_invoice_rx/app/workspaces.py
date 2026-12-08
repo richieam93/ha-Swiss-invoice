@@ -39,6 +39,7 @@ REGISTERS = (
     Register('qr-test', 'QR-Testzentrum', '/qr-test', 'design', 'admin'),
     Register('settings', 'Firmendaten', '/settings', 'admin', 'admin'),
     Register('team', 'Benutzer', '/team', 'admin', 'admin'),
+    Register('admin-center', 'Zentrale Verwaltung', '/admin-center', 'admin', 'admin'),
     Register('activity', 'Aktivitäten', '/activity', 'admin', 'admin'),
     Register('backup', 'Sicherung', '/backup', 'admin', 'admin'),
     Register('systemcheck', 'Systemcheck', '/systemcheck', 'admin', 'admin'),
@@ -56,7 +57,7 @@ SECTION_PAGES = frozenset({
     'settings.html', 'invoice_form.html', 'invoice_detail.html',
     'customer_detail.html', 'customer_form.html', 'item_form.html', 'item_catalog.html',
     'inventory.html', 'inventory_detail.html', 'team.html', 'help.html', 'systemcheck.html',
-    'backup.html', 'qr_test.html', 'stock.html', 'import_csv.html', 'import_winoffice.html',
+    'admin_center.html', 'backup.html', 'qr_test.html', 'stock.html', 'import_csv.html', 'import_winoffice.html',
     'account.html', 'reports.html', 'company_manage.html',
 })
 DETAIL_LABELS = {
@@ -69,7 +70,7 @@ DETAIL_LABELS = {
 }
 
 
-def page_navigation(path, template, context, role):
+def page_navigation(path, template, context, role, *, central=False):
     """Return the current register, breadcrumbs, and relevant permitted tabs."""
     first = path.strip('/').split('/', 1)[0]
     key = first
@@ -82,7 +83,7 @@ def page_navigation(path, template, context, role):
         key = 'items' if context.get('kind') == 'items' else 'customers'
     elif first == 'companies':
         key = ''
-    allowed = tuple(r for r in REGISTERS if ROLES.get(role, -1) >= ROLES[r.role])
+    allowed = tuple(r for r in REGISTERS if (central if r.key=='admin-center' else ROLES.get(role,-1)>=ROLES[r.role]))
     register = BY_KEY.get(key)
     if register not in allowed:
         register = None

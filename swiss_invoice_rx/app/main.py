@@ -28,7 +28,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from .version import VERSION
-from .workspaces import page_navigation
+from .workspaces import page_navigation, ROLES
+from .access import effective_companies, central_access, password_reset_allowed, protected_account
 from .db import initialize, transaction, one, allrows, audit, db_connect, next_user_id, next_company_id
 from .business_profile import BUSINESS_TYPES, parse_profile
 from .billing import (dec, cents, money, num, percent, hash_password, check_password, discount_details,
@@ -163,11 +164,7 @@ def create_app(data_dir=None):
             return to_dict(u)
 
     def permitted_companies(con, user):
-        """Mitgliedschaften und eine feste Einzelgeschaefts-Zuweisung durchsetzen."""
-        return [dict(x) for x in allrows(con, '''SELECT c.*,m.role FROM memberships m
-            JOIN companies c ON c.id=m.company_id
-            WHERE m.user_id=? AND c.archived_at='' AND (? IS NULL OR c.id=?) ORDER BY c.name''',
-            (user['id'],user['restricted_company_id'],user['restricted_company_id']))]
+        return effective_companies(con, user)
 
     def current(request, role='viewer'):
         user = active_user(request)
@@ -221,7 +218,7 @@ def create_app(data_dir=None):
             'site_login_logo':bool(site_logo_path(root)),
             'ingress_prefix':getattr(request.state, 'ingress_prefix', ''),
             'today':date.today().isoformat(), 'year':date.today().year,
-            'workspace':page_navigation(request.url.path, name, context, selected_company['role'] if selected_company else ''),
+            'workspace':page_navigation(request.url.path, name, context, selected_company['role'] if selected_company else '', central=bool(user and central_access(user))),
             'storage_scope': hmac.new(secret_key.encode(), f"browser-storage:{user['id']}:{user['session_nonce']}".encode(), hashlib.sha256).hexdigest()[:24] if user else '', **context
         })
 
@@ -674,10 +671,7 @@ def create_app(data_dir=None):
             login_nonce=u['session_nonce'] or secrets.token_hex(32)
             con.execute("UPDATE users SET failed_logins=0,locked_until='',session_nonce=? WHERE id=?",
                         (login_nonce,u['id']))
-            m=one(con,'''SELECT company_id FROM memberships WHERE user_id=?
-                AND company_id IN (SELECT id FROM companies WHERE archived_at='')
-                AND (? IS NULL OR company_id=?) ORDER BY company_id LIMIT 1''',
-                (u['id'],u['restricted_company_id'],u['restricted_company_id']))
+            m=next(iter(sorted(permitted_companies(con,dict(u)), key=lambda c:c['id'])),None)
             if not m and not u['can_create_company']:
                 notify(request,'Keinem Unternehmen zugeordnet.','error')
                 return redirect('/login')
@@ -685,7 +679,7 @@ def create_app(data_dir=None):
         request.session.update({'uid':u['id'],'session_nonce':login_nonce,'csrf':secrets.token_hex(24)})
         if not m:
             return redirect('/onboarding')
-        request.session['cid']=m['company_id']
+        request.session['cid']=m['id']
         return redirect('/dashboard')
 
     @app.get('/onboarding')
@@ -773,11 +767,17 @@ def create_app(data_dir=None):
             cid=int(data.get('company_id',0))
         except (ValueError,TypeError):
             raise HTTPException(400,'Ungueltige Geschaeftsauswahl')
-        with transaction(db_path) as con:
-            if not one(con,'''SELECT 1 FROM memberships WHERE company_id=? AND user_id=?
-                AND company_id IN (SELECT id FROM companies WHERE archived_at='') AND (? IS NULL OR company_id=?)''',
-                (cid,user['id'],user['restricted_company_id'],user['restricted_company_id'])):
+        with transaction(db_path,True) as con:
+            fresh=one(con,'SELECT * FROM users WHERE id=? AND active=1',(user['id'],))
+            if not fresh or fresh['session_nonce']!=user['session_nonce']:
+                raise HTTPException(403,'Sitzung nicht mehr gültig.')
+            user=dict(fresh)
+            target=next((c for c in permitted_companies(con,user) if c['id']==cid),None)
+            if not target:
                 raise HTTPException(403,'Kein Zugang zu diesem Geschaeft')
+            if user['global_company_role'] and request.session.get('cid')!=cid:
+                audit(con,cid,user['id'],'Geschäft gewechselt', 'Geschäftsübergreifender Zugriff / '+target['role'])
+                audit(con,None,user['id'],'Geschäft gewechselt',target['name']+' / '+target['role'])
         request.session['cid']=cid
         return redirect('/dashboard')
 
@@ -866,7 +866,7 @@ def create_app(data_dir=None):
 
     @app.post('/companies/new')
     async def save_company(request:Request):
-        user,co=current(request,'admin')
+        user,co=current(request)
         if not user['is_superadmin']:
             raise HTTPException(403)
         data=await form(request)
@@ -883,23 +883,23 @@ def create_app(data_dir=None):
 
     @app.get('/companies/manage')
     async def company_manage(request:Request):
-        user,co=current(request,'admin')
+        user,co=current(request)
         if not user['is_superadmin']: raise HTTPException(403)
         with transaction(db_path) as con:
-            rows=[dict(r) for r in allrows(con,"SELECT c.id,c.name,c.archived_at FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? AND m.role='admin' ORDER BY c.name",(user['id'],))]
+            rows=[r for r in effective_companies(con,user,include_archived=True) if r['role']=='admin']
             for r in rows:
                 r['has_data']=any(one(con,f'SELECT 1 FROM {t} WHERE company_id=? LIMIT 1',(r['id'],)) for t in ('invoices','customers','items','bank_transactions','inventory_snapshots','suppliers','winoffice_sources'))
         return view(request,'company_manage.html',businesses=rows)
 
     @app.post('/companies/{cid}/manage')
     async def company_manage_action(request:Request,cid:int):
-        user,co=current(request,'admin'); data=await form(request)
+        user,co=current(request); data=await form(request)
         if not user['is_superadmin']: raise HTTPException(403)
         action=str(data.get('action',''))
         if action not in ('archive','restore','delete'): raise HTTPException(400)
         try:
             with transaction(db_path,True) as con:
-                target=one(con,"SELECT c.* FROM companies c JOIN memberships m ON c.id=m.company_id WHERE c.id=? AND m.user_id=? AND m.role='admin'",(cid,user['id']))
+                target=next((c for c in effective_companies(con,user,include_archived=True) if c['id']==cid and c['role']=='admin'),None)
                 if not target: raise HTTPException(404)
                 if action=='restore':
                     con.execute("UPDATE companies SET archived_at='' WHERE id=?",(cid,))
@@ -928,19 +928,14 @@ def create_app(data_dir=None):
         return redirect('/companies/manage')
 
     def admin_companies(con, user):
-        """Nur die vom aktuellen Benutzer verwaltbaren Geschaefte anbieten."""
-        return [dict(x) for x in allrows(con, '''SELECT c.id,c.name FROM companies c
-            JOIN memberships m ON m.company_id=c.id
-            WHERE m.user_id=? AND m.role='admin' AND c.archived_at=''
-              AND (? IS NULL OR c.id=?) ORDER BY c.name''',
-            (user['id'],user['restricted_company_id'],user['restricted_company_id']))]
+        return [c for c in permitted_companies(con,user) if c['role']=='admin']
 
     @app.get('/team')
     async def team(request:Request):
         user,co=current(request,'admin')
         with transaction(db_path) as con:
             members=[dict(x) for x in allrows(con,'''SELECT u.id,u.email,u.full_name,u.active,
-                u.restricted_company_id,u.is_superadmin,m.role,
+                u.restricted_company_id,u.is_superadmin,u.global_company_role,u.can_reset_passwords,m.role,
                 (SELECT COUNT(*) FROM memberships mm WHERE mm.user_id=u.id) AS memberships_count
                 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.company_id=? ORDER BY u.full_name''',(co['id'],))]
             admin_count=one(con,"SELECT COUNT(*) AS n FROM memberships WHERE company_id=? AND role='admin'",(co['id'],))['n']
@@ -957,7 +952,7 @@ def create_app(data_dir=None):
         pending its own onboarding must never be recycled.
         """
         con.execute('''DELETE FROM users WHERE email=? AND is_superadmin=0
-            AND can_create_company=0 AND NOT EXISTS (
+            AND can_create_company=0 AND global_company_role='' AND can_reset_passwords=0 AND NOT EXISTS (
                 SELECT 1 FROM memberships WHERE memberships.user_id=users.id)''',(email,))
 
     @app.post('/team')
@@ -1004,15 +999,15 @@ def create_app(data_dir=None):
                     uid=existing['id']
                     if existing['can_create_company']:
                         raise ValueError('Dieser Benutzer wartet auf seine eigene Geschäftseinrichtung.')
-                    if existing['is_superadmin'] and uid!=user['id']:
-                        raise HTTPException(403,'Der Hauptadministrator kann hier nicht geaendert werden')
+                    if protected_account(dict(existing)) and (uid!=user['id'] or not user['is_superadmin']):
+                        raise HTTPException(403,'Geschäftsübergreifende Konten nur in der zentralen Verwaltung ändern.')
                     if existing['restricted_company_id'] not in (None,cid) and not multi:
                         raise ValueError('Dieses Konto ist fest einem anderen Geschaeft zugeordnet. Nur der Hauptadministrator kann Mehrfachzugriff erlauben.')
                     others=one(con,'SELECT COUNT(*) AS n FROM memberships WHERE user_id=? AND company_id<>?',
                                (uid,cid))['n']
                     if others and not multi:
                         raise ValueError('Dieser Benutzer hat bereits ein anderes Geschaeft. Fuer exklusiven Zugang bitte eine eigene E-Mail verwenden.')
-                    if not existing['is_superadmin']:
+                    if not protected_account(dict(existing)):
                         con.execute('UPDATE users SET restricted_company_id=? WHERE id=?',
                                     (None if multi else cid,uid))
                 else:
@@ -1049,12 +1044,12 @@ def create_app(data_dir=None):
         if member_id == user['id']:
             raise HTTPException(403,'Das eigene Benutzerkonto kann nicht umgestellt werden.')
         with transaction(db_path,True) as con:
-            target=one(con,'''SELECT u.id,u.email,u.is_superadmin,u.active,u.can_create_company,m.role
+            target=one(con,'''SELECT u.id,u.email,u.is_superadmin,u.global_company_role,u.can_reset_passwords,u.active,u.can_create_company,m.role
                 FROM users u JOIN memberships m ON m.user_id=u.id
                 WHERE u.id=? AND m.company_id=?''',(member_id,co['id']))
             if not target:
                 raise HTTPException(404,'Benutzer gehört nicht zu diesem Geschäft.')
-            if target['is_superadmin'] or not target['active'] or target['can_create_company']:
+            if protected_account(dict(target)) or not target['active'] or target['can_create_company']:
                 raise HTTPException(403,'Dieser Benutzer kann nicht umgestellt werden.')
             total=one(con,'SELECT COUNT(*) AS n FROM memberships WHERE user_id=?',(member_id,))['n']
             if total != 1:
@@ -1094,8 +1089,8 @@ def create_app(data_dir=None):
         with transaction(db_path,True) as con:
             membership=one(con,'SELECT role FROM memberships WHERE company_id=? AND user_id=?',(co['id'],member_id))
             if membership is None:raise HTTPException(404)
-            target=one(con,'SELECT is_superadmin FROM users WHERE id=?',(member_id,))
-            if target['is_superadmin'] and not user['is_superadmin']:
+            target=one(con,'SELECT is_superadmin,global_company_role,can_reset_passwords FROM users WHERE id=?',(member_id,))
+            if protected_account(dict(target)) and (not user['is_superadmin'] or target['global_company_role']):
                 raise HTTPException(403,'Nur der Hauptadministrator darf diesen Zugang aendern')
             if membership['role']=='admin' and role!='admin':
                 admin_count=one(con,"SELECT COUNT(*) AS n FROM memberships WHERE company_id=? AND role='admin'",(co['id'],))['n']
@@ -1115,15 +1110,15 @@ def create_app(data_dir=None):
             membership=one(con,'SELECT role FROM memberships WHERE company_id=? AND user_id=?',
                            (co['id'],member_id))
             if membership is None:raise HTTPException(404)
-            target=one(con,'SELECT is_superadmin FROM users WHERE id=?',(member_id,))
-            if target['is_superadmin'] and not user['is_superadmin']:
+            target=one(con,'SELECT is_superadmin,global_company_role,can_reset_passwords FROM users WHERE id=?',(member_id,))
+            if protected_account(dict(target)) and (not user['is_superadmin'] or target['global_company_role']):
                 raise HTTPException(403,'Nur der Hauptadministrator darf diesen Zugang entfernen')
             if membership['role']=='admin':
                 count=one(con,"SELECT COUNT(*) AS n FROM memberships WHERE company_id=? AND role='admin'",(co['id'],))['n']
                 if count<=1:raise HTTPException(409,'Letzten Administrator nicht entfernen')
             con.execute('DELETE FROM memberships WHERE company_id=? AND user_id=?',(co['id'],member_id))
             still_assigned=one(con,'SELECT 1 FROM memberships WHERE user_id=?',(member_id,))
-            delete_account=not still_assigned and not target['is_superadmin']
+            delete_account=not still_assigned and not protected_account(dict(target))
             if delete_account:
                 # Foreign keys keep invoice history and activity records; the
                 # activity.user_id foreign key becomes NULL on account deletion.
@@ -1154,12 +1149,12 @@ def create_app(data_dir=None):
         with transaction(db_path,True) as con:
             if dest not in {c['id'] for c in admin_companies(con,user)}:
                 raise HTTPException(403,'Keine Administratorrechte im Zielgeschaeft')
-            membership=one(con,'''SELECT m.role,u.restricted_company_id,u.is_superadmin
+            membership=one(con,'''SELECT m.role,u.restricted_company_id,u.is_superadmin,u.global_company_role,u.can_reset_passwords
                 FROM memberships m JOIN users u ON u.id=m.user_id
                 WHERE m.company_id=? AND m.user_id=?''',(co['id'],member_id))
             if membership is None:
                 raise HTTPException(404,'Benutzer gehoert nicht zu diesem Geschaeft')
-            if membership['is_superadmin'] or member_id==user['id']:
+            if protected_account(dict(membership)) or member_id==user['id']:
                 raise HTTPException(403,'Der Hauptadministrator darf nicht verschoben werden')
             if membership['restricted_company_id']!=co['id']:
                 raise HTTPException(409,'Nur exklusiv zugeordnete Benutzer koennen verschoben werden')
@@ -1179,6 +1174,201 @@ def create_app(data_dir=None):
         request.session['cid']=dest
         notify(request,'Benutzer wurde sicher in das ausgewaehlte Geschaeft verschoben.')
         return redirect('/team')
+
+    def fresh_central_actor(con, request, *, root_only=False):
+        """Recheck privileges and the session in the same write transaction."""
+        row=one(con,'SELECT * FROM users WHERE id=? AND active=1',(request.session.get('uid'),))
+        actor=dict(row) if row else None
+        if (not actor or not actor['session_nonce'] or not hmac.compare_digest(
+                str(request.session.get('session_nonce') or ''),actor['session_nonce'])):
+            raise HTTPException(403,'Sitzung nicht mehr gültig. Bitte neu anmelden.')
+        if not central_access(actor) or (root_only and not actor['is_superadmin']):
+            raise HTTPException(403,'Nur mit entsprechenden Installationsrechten möglich.')
+        return actor
+
+    def central_target(con, uid):
+        if not 0<uid<=2**63-1:
+            raise HTTPException(404,'Benutzer nicht gefunden.')
+        row=one(con,'SELECT * FROM users WHERE id=?',(uid,))
+        if not row:
+            raise HTTPException(404,'Benutzer nicht gefunden.')
+        return dict(row)
+
+    def central_editable(actor,target):
+        if target['is_superadmin'] and target['id']!=actor['id']:
+            raise HTTPException(403,'Andere Hauptadministratoren sind geschützt.')
+        if target['can_create_company']:
+            raise HTTPException(409,'Zuerst die eigene Geschäftseinrichtung abschliessen lassen.')
+
+    def central_log(con,actor,action,detail='',cid=None):
+        audit(con,None,actor['id'],action,detail)
+        if cid is not None:
+            audit(con,cid,actor['id'],action,detail)
+
+    def set_central_membership(con,actor,target,cid,role):
+        central_editable(actor,target)
+        if not 0<cid<=2**63-1:
+            raise HTTPException(404,'Geschäft nicht gefunden.')
+        company=one(con,'SELECT id,name,archived_at FROM companies WHERE id=?',(cid,))
+        if not company:
+            raise HTTPException(404,'Geschäft nicht gefunden.')
+        if company['archived_at']:
+            raise HTTPException(409,'Archivierte Geschäfte zuerst wieder aktivieren.')
+        old=one(con,'SELECT role FROM memberships WHERE company_id=? AND user_id=?',(cid,target['id']))
+        if role not in ('','viewer','editor','admin'):
+            raise HTTPException(400,'Ungültige Geschäftsrolle.')
+        if old and old['role']=='admin' and role!='admin' and target['restricted_company_id'] in (None,cid):
+            other=one(con,'''SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+                WHERE m.company_id=? AND m.role='admin' AND u.id<>? AND u.active=1
+                AND (u.restricted_company_id IS NULL OR u.restricted_company_id=m.company_id) LIMIT 1''',(cid,target['id']))
+            if not other:
+                raise HTTPException(409,'Der letzte fest zugewiesene Geschäftsadministrator bleibt geschützt.')
+        if not role:
+            if not old:
+                return
+            if not one(con,'SELECT 1 FROM memberships WHERE user_id=? AND company_id<>?',(target['id'],cid)):
+                raise HTTPException(409,'Die letzte feste Zuordnung kann hier nicht entfernt werden. Für eine Kontolöschung die lokale Benutzerverwaltung verwenden.')
+            con.execute('DELETE FROM memberships WHERE company_id=? AND user_id=?',(cid,target['id']))
+        else:
+            if target['restricted_company_id'] not in (None,cid):
+                # Previously ineffective stray memberships must not become active
+                # when a fixed scope is explicitly extended.
+                con.execute('DELETE FROM memberships WHERE user_id=? AND company_id NOT IN (?,?)',
+                    (target['id'],target['restricted_company_id'],cid))
+                con.execute('UPDATE users SET restricted_company_id=NULL WHERE id=?',(target['id'],))
+            con.execute('''INSERT INTO memberships(company_id,user_id,role) VALUES(?,?,?)
+                ON CONFLICT(company_id,user_id) DO UPDATE SET role=excluded.role''',(cid,target['id'],role))
+        if target['is_superadmin'] and not any(c['role']=='admin' for c in permitted_companies(con,central_target(con,target['id']))):
+            raise HTTPException(409,'Mindestens ein aktiver Administratorzugang muss erhalten bleiben.')
+        central_log(con,actor,'Geschäftszugriff zentral geändert',
+            f"{target['email']} / {company['name']} / {old['role'] if old else '-'} → {role or 'entzogen'}",cid)
+
+    @app.get('/admin-center')
+    async def admin_center(request:Request, tab:str='businesses', q:str='', uid:int=0):
+        user,co=current(request)
+        if not central_access(user):
+            raise HTTPException(403,'Kein Zugriff auf die zentrale Geschäftsverwaltung.')
+        can_users=bool(user['is_superadmin'] or user['can_reset_passwords'])
+        if tab not in ('businesses','users','log') or (tab=='users' and not can_users) or (tab=='log' and not user['is_superadmin']):
+            tab='businesses'
+        q=q.strip()[:100]
+        needle=q.casefold()
+        with transaction(db_path) as con:
+            accessible={c['id']:c['role'] for c in permitted_companies(con,user)}
+            businesses=[dict(r) for r in allrows(con,'''SELECT c.id,c.name,c.archived_at,c.city,
+                (SELECT COUNT(*) FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.company_id=c.id
+                 AND u.active=1 AND (u.restricted_company_id IS NULL OR u.restricted_company_id=c.id)) AS member_count
+                FROM companies c ORDER BY c.name COLLATE NOCASE,c.id''')]
+            for b in businesses:
+                b['access']=accessible.get(b['id'],'')
+            users=[]; selected=None; rights=[]; logs=[]
+            if tab=='users' and can_users:
+                users=[dict(r) for r in allrows(con,'''SELECT id,email,full_name,active,can_create_company,
+                    is_superadmin,global_company_role,can_reset_passwords,restricted_company_id,locked_until,
+                    (SELECT COUNT(*) FROM memberships m WHERE m.user_id=users.id AND
+                     (users.restricted_company_id IS NULL OR users.restricted_company_id=m.company_id)) AS company_count
+                    FROM users ORDER BY full_name COLLATE NOCASE,email''')]
+                if not user['is_superadmin']:
+                    users=[u for u in users if password_reset_allowed(user,u)]
+                if uid:
+                    selected=next((u for u in users if u['id']==uid),None)
+                    if not selected:
+                        raise HTTPException(404,'Benutzer nicht gefunden oder geschützt.')
+                    selected['may_reset']=password_reset_allowed(user,selected)
+                    if user['is_superadmin']:
+                        assigned={r['company_id']:r['role'] for r in allrows(con,'SELECT company_id,role FROM memberships WHERE user_id=?',(uid,))}
+                        effective={c['id']:c['role'] for c in effective_companies(con,selected,include_archived=True)}
+                        rights=[{**b,'assigned':assigned.get(b['id'],'') if selected['restricted_company_id'] in (None,b['id']) else '',
+                                 'effective':effective.get(b['id'],'')} for b in businesses]
+                for u in users:
+                    u['locked']=bool(u['locked_until'] and u['locked_until']>datetime.now().isoformat())
+                users=[u for u in users if not needle or needle in (u['full_name']+' '+u['email']).casefold()]
+            if tab=='log' and user['is_superadmin']:
+                logs=[dict(r) for r in allrows(con,'''SELECT a.at,a.action,a.detail,COALESCE(u.full_name,'Gelöschtes Konto') AS actor
+                    FROM activity a LEFT JOIN users u ON a.user_id=u.id WHERE a.company_id IS NULL ORDER BY a.id DESC LIMIT 200''')]
+        return view(request,'admin_center.html',tab=tab,q=q, businesses=[b for b in businesses if tab!='businesses' or not needle or needle in (b['name']+' '+(b['city'] or '')).casefold()],
+                    users=users,selected=selected,rights=rights,logs=logs,can_users=can_users,
+                    role_labels={'':'Kein Zugriff','viewer':'Lesen','editor':'Bearbeiten','admin':'Geschäftsleitung'},
+                    company_total=len(businesses),company_active=sum(not b['archived_at'] for b in businesses))
+
+    @app.post('/admin-center/businesses/{cid}/open')
+    async def central_open_business(request:Request,cid:int):
+        current(request); data=await form(request)
+        with transaction(db_path,True) as con:
+            actor=fresh_central_actor(con,request)
+            target=next((c for c in permitted_companies(con,actor) if c['id']==cid),None)
+            if data.get('grant_admin')=='1':
+                if not actor['is_superadmin']:
+                    raise HTTPException(403,'Nur der Hauptadministrator darf zusätzliche Rechte freigeben.')
+                set_central_membership(con,actor,actor,cid,'admin')
+                target=next((c for c in permitted_companies(con,central_target(con,actor['id'])) if c['id']==cid),None)
+            if not target:
+                raise HTTPException(403,'Kein aktiver Geschäftszugriff vorhanden.')
+            central_log(con,actor,'Geschäft zentral geöffnet',target['name']+' / '+target['role'],cid)
+        request.session['cid']=cid
+        notify(request,'Aktives Geschäft: '+target['name'])
+        return redirect('/dashboard')
+
+    @app.post('/admin-center/users/{uid}/access')
+    async def central_user_access(request:Request,uid:int):
+        current(request); data=await form(request)
+        cid=form_id(data,'company_id')
+        if 'role' not in data:
+            raise HTTPException(400,'Geschäftsrolle fehlt.')
+        with transaction(db_path,True) as con:
+            actor=fresh_central_actor(con,request,root_only=True)
+            target=central_target(con,uid)
+            set_central_membership(con,actor,target,cid,str(data.get('role','')))
+        notify(request,'Geschäftszugriff gespeichert.')
+        return redirect(f'/admin-center?tab=users&uid={uid}')
+
+    @app.post('/admin-center/users/{uid}/global')
+    async def central_user_global(request:Request,uid:int):
+        current(request); data=await form(request)
+        if 'global_company_role' not in data:
+            raise HTTPException(400,'Übergreifende Rolle fehlt.')
+        role=str(data.get('global_company_role',''))
+        reset=data.get('can_reset_passwords')=='1'
+        if role not in ('','viewer','editor','admin') or (reset and role!='admin'):
+            raise HTTPException(400,'Passwortverwaltung erfordert geschäftsübergreifende Geschäftsleitungsrechte.')
+        with transaction(db_path,True) as con:
+            actor=fresh_central_actor(con,request,root_only=True)
+            target=central_target(con,uid)
+            central_editable(actor,target)
+            if len(str(data.get('admin_password','')))>1024 or not check_password(str(data.get('admin_password','')),actor['password_hash']):
+                raise HTTPException(403,'Das eigene Administratorpasswort ist nicht korrekt.')
+            if target['is_superadmin'] and role!='admin':
+                limited={**target,'global_company_role':role}
+                if not any(c['role']=='admin' for c in permitted_companies(con,limited)):
+                    raise HTTPException(409,'Mindestens ein aktiver Administratorzugang muss erhalten bleiben.')
+            con.execute('UPDATE users SET global_company_role=?,can_reset_passwords=? WHERE id=?',
+                        (role,int(reset and not target['is_superadmin']),uid))
+            reset_label='Hauptadminrecht' if target['is_superadmin'] else ('ja' if reset else 'nein')
+            central_log(con,actor,'Installationsrechte geändert',
+                f"{target['email']} / alle Geschäfte: {role or 'aus'} / Passwortverwaltung: {reset_label}")
+        notify(request,'Geschäftsübergreifende Berechtigungen gespeichert.')
+        return redirect(f'/admin-center?tab=users&uid={uid}')
+
+    @app.post('/admin-center/users/{uid}/password')
+    async def central_reset_password(request:Request,uid:int):
+        current(request); data=await form(request)
+        new=str(data.get('password_new','')); confirm=str(data.get('password_confirm',''))
+        with transaction(db_path,True) as con:
+            actor=fresh_central_actor(con,request)
+            target=central_target(con,uid)
+            if not password_reset_allowed(actor,target):
+                raise HTTPException(403,'Dieses Konto darfst du nicht zurücksetzen.')
+            if len(str(data.get('admin_password','')))>1024 or not check_password(str(data.get('admin_password','')),actor['password_hash']):
+                raise HTTPException(403,'Das eigene Administratorpasswort ist nicht korrekt.')
+            if new!=confirm or not 10<=len(new)<=256:
+                raise HTTPException(400,'Neues Passwort: 10 bis 256 Zeichen, beide Eingaben müssen übereinstimmen.')
+            con.execute("UPDATE users SET password_hash=?,session_nonce=?,failed_logins=0,locked_until='' WHERE id=?",
+                        (hash_password(new),secrets.token_hex(32),uid))
+            central_log(con,actor,'Benutzerpasswort zurückgesetzt',target['email'])
+            for row in allrows(con,'SELECT company_id FROM memberships WHERE user_id=?',(uid,)):
+                audit(con,row['company_id'],actor['id'],'Benutzerpasswort zurückgesetzt',target['email'])
+        notify(request,'Passwort zurückgesetzt; bisherige Sitzungen wurden abgemeldet. Neues Passwort sicher weitergeben.')
+        return redirect(f'/admin-center?tab=users&uid={uid}')
 
     @app.get('/account')
     async def account_page(request:Request):

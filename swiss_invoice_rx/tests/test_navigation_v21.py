@@ -40,7 +40,7 @@ class SidebarNavigation21Tests(unittest.TestCase):
         keys = self.link_keys(html)
         expected = ('dashboard search invoices quotes credits recurring customers items inventory '
                     'receivables bank archive reports templates qr-test settings '
-                    'team activity backup systemcheck help').split()
+                    'team activity backup systemcheck help admin-center').split()
         self.assertEqual(set(keys), set(expected))
         self.assertEqual(len(keys), len(expected))
         self.assertIn('href="/companies/new"', html)
